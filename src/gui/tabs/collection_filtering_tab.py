@@ -3,8 +3,8 @@ from tkinter import ttk
 from typing import List
 
 from ...data.models import Track
-from ..tab_system import FeatureContext, TabFeature
-from ..widgets import InfoLabel, TracksList
+from tk_ui_kit.tab_system import FeatureContext, TabFeature
+from tk_ui_kit.widgets import InfoLabel, TracksList
 from .collection_youtube_subtabs import YoutubeLikesSubtab, YoutubeNotFoundSubtab
 
 

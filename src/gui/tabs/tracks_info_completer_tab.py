@@ -4,9 +4,9 @@ from typing import List, Optional, Callable
 import logging
 import threading
 
-from ..widgets import InfoLabel, TracksList
+from tk_ui_kit.widgets import InfoLabel, TracksList
 from ...data.models import Track
-from ..tab_system import ConfigSubtabFeature, FeatureContext
+from tk_ui_kit.tab_system import ConfigSubtabFeature, FeatureContext
 
 from src.core.tracks_info_completer.helpers import standardize_name
 from src.core.tracks_info_completer.actions import update_track_rekordbox_metadata

@@ -23,8 +23,8 @@ from src.services.audio_metadata_service import write_metadata_to_mp3
 from src.services import complete_track_metadata
 from src.core.to_33rpm.processing import render_33rpm_preview
 from src.data import RekordboxDAO
-from src.gui.tab_system import ConfigSubtabFeature, FeatureContext
-from src.gui.widgets import AudioPreviewPlayer, ScrollableFrame
+from tk_ui_kit.tab_system import ConfigSubtabFeature, FeatureContext
+from tk_ui_kit.widgets import AudioPreviewPlayer, ScrollableFrame
 from src.user_config import persist_setting, settings
 
 PENDING_YOUTUBE_DOWNLOADS_FILE = Path.cwd() / ".youtube_download_pending_cleanup.json"

@@ -28,8 +28,8 @@ from src.core.to_33rpm.audio_enhancer.chain import apply_enhancer_chain
 from src.core.to_33rpm.io_audio import read_audio, write_audio
 from src.core.to_33rpm.processing import ProcessConfig, emulate_45_played_at_33
 from src.data import RekordboxDAO, Track
-from src.gui.tab_system import ConfigSubtabFeature, FeatureContext
-from src.gui.widgets import TracksList
+from tk_ui_kit.tab_system import ConfigSubtabFeature, FeatureContext
+from tk_ui_kit.widgets import TracksList
 from src.services.audio_metadata_service import copy_mp3_metadata, write_audio_metadata
 from src.user_config import persist_setting, settings
 

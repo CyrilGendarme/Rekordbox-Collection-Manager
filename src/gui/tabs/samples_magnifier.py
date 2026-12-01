@@ -13,7 +13,7 @@ from src.core.samples_magnifier.audio import (
     truncate_silence,
     write_audiosegment,
 )
-from src.gui.tab_system import FeatureContext, TabFeature
+from tk_ui_kit.tab_system import FeatureContext, TabFeature
 from src.services.audio_metadata_service import copy_mp3_metadata
 from src.user_config import settings
 

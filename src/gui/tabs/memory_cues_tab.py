@@ -7,7 +7,7 @@ import tkinter as tk
 from tkinter import ttk
 
 from src.core.memory_cues import processing
-from src.gui.tab_system import ConfigSubtabFeature, FeatureContext
+from tk_ui_kit.tab_system import ConfigSubtabFeature, FeatureContext
 
 
 class MemoryCuesFeature(ConfigSubtabFeature):

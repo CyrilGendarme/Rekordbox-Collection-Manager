@@ -10,7 +10,14 @@ import os
 import sys
 import threading
 from typing import Callable
+from pathlib import Path
 from tkinter import messagebox
+
+# Shared UI kit lives in the libs/tkinter-ui-kit git submodule. Make it importable
+# even when it was not pip-installed (pip install -e libs/tkinter-ui-kit).
+_UI_KIT_DIR = Path(__file__).resolve().parent / "libs" / "tkinter-ui-kit"
+if _UI_KIT_DIR.is_dir() and str(_UI_KIT_DIR) not in sys.path:
+    sys.path.insert(0, str(_UI_KIT_DIR))
 
 from src.app_controller import AppController
 from src.utils import rekordbox_process

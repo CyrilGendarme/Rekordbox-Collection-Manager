@@ -2,6 +2,16 @@
 
 ## Prerequisites
 
+### Clone with the UI kit submodule
+
+The shared Tkinter theme and widgets live in the `tkinter-ui-kit` submodule (`libs/tkinter-ui-kit`):
+
+    git clone --recurse-submodules <this repo>
+    # or, in an existing clone:
+    git submodule update --init
+
+Then install dependencies with `pip install -r requirements.txt` (installs the kit in editable mode).
+
 Before running the application, make sure you complete the following setup steps:
 
 ### Configure the .env file

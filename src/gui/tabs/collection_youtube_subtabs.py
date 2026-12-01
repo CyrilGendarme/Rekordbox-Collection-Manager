@@ -19,7 +19,7 @@ from src.core.youtube_collection_check import (
 )
 from src.core.youtube_collection_check.actions import build_search_query
 from src.data.models import Track
-from src.gui.widgets import InfoLabel, TracksList
+from tk_ui_kit.widgets import InfoLabel, TracksList
 from src.user_config import persist_setting, settings
 
 COOKIE_BROWSERS = ["firefox", "chrome", "edge", "brave", "opera", "vivaldi", "chromium", "safari"]
@@ -30,7 +30,7 @@ class YoutubeNotFoundSubtab(ttk.Frame):
 
     def __init__(self, parent, root: tk.Tk, controller: Any):
         super().__init__(parent)
-        self._root = root
+        self._app_root = root
         self._controller = controller
         self._tracks: List[Track] = []
         self._cache = YoutubeAvailabilityCache()
@@ -140,13 +140,13 @@ class YoutubeNotFoundSubtab(ttk.Frame):
                 recheck=recheck,
                 threshold=settings.YOUTUBE_MATCH_THRESHOLD,
                 stop_event=stop_event,
-                on_progress=lambda done, total, *_: self._root.after(
+                on_progress=lambda done, total, *_: self._app_root.after(
                     0, self._on_progress, done, total
                 ),
             )
         except Exception as exc:
             error = str(exc)
-        self._root.after(0, self._on_finished, error)
+        self._app_root.after(0, self._on_finished, error)
 
     def _on_progress(self, done: int, total: int) -> None:
         self._progress.configure(maximum=max(total, 1), value=done)
@@ -161,7 +161,7 @@ class YoutubeNotFoundSubtab(ttk.Frame):
         self._stop_btn.configure(state=tk.DISABLED)
         self._refresh_list()
         if error:
-            messagebox.showerror("YouTube check failed", error, parent=self._root)
+            messagebox.showerror("YouTube check failed", error, parent=self._app_root)
         elif stopped:
             self._controller.set_status("YouTube check stopped. Progress is saved.")
         else:
@@ -209,7 +209,7 @@ class YoutubeLikesSubtab(ttk.Frame):
 
     def __init__(self, parent, root: tk.Tk, controller: Any):
         super().__init__(parent)
-        self._root = root
+        self._app_root = root
         self._controller = controller
         self._tracks: List[Track] = []
         self._likes: List[LikedVideo] = []
@@ -298,7 +298,7 @@ class YoutubeLikesSubtab(ttk.Frame):
 
     def _choose_cookies_file(self) -> None:
         path = filedialog.askopenfilename(
-            parent=self._root, filetypes=[("Cookies", "*.txt"), ("All files", "*.*")]
+            parent=self._app_root, filetypes=[("Cookies", "*.txt"), ("All files", "*.*")]
         )
         if path:
             self._cookies_file_var.set(path)
@@ -310,7 +310,7 @@ class YoutubeLikesSubtab(ttk.Frame):
         browser = self._browser_var.get().strip()
         cookies_file = self._cookies_file_var.get().strip()
         if not playlist_url:
-            messagebox.showerror("Missing URL", "Please provide the likes playlist URL.", parent=self._root)
+            messagebox.showerror("Missing URL", "Please provide the likes playlist URL.", parent=self._app_root)
             return
 
         persist_setting("YOUTUBE_LIKES_PLAYLIST_URL", playlist_url)
@@ -328,9 +328,9 @@ class YoutubeLikesSubtab(ttk.Frame):
         try:
             likes = fetch_youtube_likes(playlist_url, cookies_browser=browser, cookies_file=cookies_file)
         except Exception as exc:
-            self._root.after(0, self._on_fetch_failed, str(exc))
+            self._app_root.after(0, self._on_fetch_failed, str(exc))
             return
-        self._root.after(0, self._on_fetched, likes)
+        self._app_root.after(0, self._on_fetched, likes)
 
     def _on_fetched(self, likes: List[LikedVideo]) -> None:
         self._busy = False
@@ -346,7 +346,7 @@ class YoutubeLikesSubtab(ttk.Frame):
             "Could not fetch YouTube likes",
             f"{details}\n\nCheck that the browser is logged in to YouTube (and closed, for "
             "Chrome/Edge), or export a cookies.txt file and select it.",
-            parent=self._root,
+            parent=self._app_root,
         )
 
     # ── Row actions ─────────────────────────────────────────────────────
@@ -364,5 +364,5 @@ class YoutubeLikesSubtab(ttk.Frame):
             messagebox.showwarning(
                 "YouTube Download busy",
                 "The YouTube Download tab is busy. Try again once it is done.",
-                parent=self._root,
+                parent=self._app_root,
             )

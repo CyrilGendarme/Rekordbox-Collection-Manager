@@ -1,0 +1,3 @@
+[submodule "libs/tkinter-ui-kit"]
+	path = libs/tkinter-ui-kit
+	url = https://github.com/CyrilGendarme/tk-ui-kit-popuri.git

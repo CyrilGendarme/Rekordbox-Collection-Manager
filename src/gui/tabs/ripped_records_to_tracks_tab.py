@@ -9,7 +9,7 @@ from typing import List
 
 from src.core.ripped_records_to_tracks.rtt.pipeline import SplitOutput, split_audio_file
 from src.core.ripped_records_to_tracks.rtt.segmentation import SegmentationConfig
-from src.gui.tab_system import FeatureContext, TabFeature
+from tk_ui_kit.tab_system import FeatureContext, TabFeature
 
 
 class RippedRecordsToTracksFeature(TabFeature):

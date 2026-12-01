@@ -7,7 +7,7 @@ from tkinter import filedialog, messagebox, simpledialog, ttk
 from typing import Optional
 
 from src.core.radio_sync import SyncResult, VpsTarget, sync_to_vps, target_from_settings
-from src.gui.tab_system import ConfigSubtabFeature, FeatureContext
+from tk_ui_kit.tab_system import ConfigSubtabFeature, FeatureContext
 from src.user_config import persist_setting, settings
 
 
