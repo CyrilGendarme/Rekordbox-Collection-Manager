@@ -29,7 +29,7 @@ from src.core.to_33rpm.io_audio import read_audio, write_audio
 from src.core.to_33rpm.processing import ProcessConfig, emulate_45_played_at_33
 from src.data import RekordboxDAO, Track
 from tk_ui_kit.tab_system import ConfigSubtabFeature, FeatureContext
-from tk_ui_kit.widgets import TracksList
+from tk_ui_kit.widgets import ThemedListbox, TracksList
 from src.services.audio_metadata_service import copy_mp3_metadata, write_audio_metadata
 from src.user_config import persist_setting, settings
 
@@ -82,7 +82,7 @@ class To33RpmFeature(ConfigSubtabFeature):
         self.tracks_list: TracksList | None = None
         self.preview_tree: ttk.Treeview | None = None
         self.magnifier_tracks_list: TracksList | None = None
-        self.magnifier_files_list: tk.Listbox | None = None
+        self.magnifier_files_list: ThemedListbox | None = None
         self.magnifier_tree: ttk.Treeview | None = None
         self.magnifier_files: list[Path] = []
         self._magnified_tracks: list[MagnifiedTrack] = []
@@ -364,7 +364,7 @@ class To33RpmFeature(ConfigSubtabFeature):
             text="Remove Selected",
             command=self._remove_magnifier_files,
         ).pack(side=tk.LEFT, padx=(6, 0))
-        self.magnifier_files_list = tk.Listbox(
+        self.magnifier_files_list = ThemedListbox(
             local_frame,
             selectmode=tk.EXTENDED,
             height=8,

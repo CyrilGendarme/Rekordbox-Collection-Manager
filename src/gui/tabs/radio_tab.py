@@ -8,6 +8,7 @@ from typing import Optional
 
 from src.core.radio_sync import SyncResult, VpsTarget, sync_to_vps, target_from_settings
 from tk_ui_kit.tab_system import ConfigSubtabFeature, FeatureContext
+from tk_ui_kit.widgets import LogView
 from src.user_config import persist_setting, settings
 
 
@@ -39,7 +40,7 @@ class RadioFeature(ConfigSubtabFeature):
         self.config_status_var = tk.StringVar(value="")
         self.status_var = tk.StringVar(value="Configure the VPS, then push tracks.")
         self.sync_metadata_var = tk.BooleanVar(value=True)
-        self.log: tk.Text | None = None
+        self.log: LogView | None = None
         self._buttons: list[ttk.Button] = []
 
     def build_main_tab(self, context: FeatureContext) -> Optional[ttk.Frame]:
@@ -143,11 +144,8 @@ class RadioFeature(ConfigSubtabFeature):
         log_frame.columnconfigure(0, weight=1)
         log_frame.rowconfigure(0, weight=1)
 
-        self.log = tk.Text(log_frame, height=20, wrap="none", state="disabled")
+        self.log = LogView(log_frame, height=20)
         self.log.grid(row=0, column=0, sticky="nsew")
-        scrollbar = ttk.Scrollbar(log_frame, orient=tk.VERTICAL, command=self.log.yview)
-        scrollbar.grid(row=0, column=1, sticky="ns")
-        self.log.configure(yscrollcommand=scrollbar.set)
 
         ttk.Label(parent, textvariable=self.status_var, style="Dim.TLabel").grid(
             row=3, column=0, sticky="w", padx=10, pady=(0, 8)
@@ -161,10 +159,7 @@ class RadioFeature(ConfigSubtabFeature):
     def _append_log(self, message: str) -> None:
         if self.log is None:
             return
-        self.log.configure(state="normal")
-        self.log.insert(tk.END, message + "\n")
-        self.log.see(tk.END)
-        self.log.configure(state="disabled")
+        self.log.append(message)
         self.status_var.set(message)
 
     def _report(self, message: str) -> None:

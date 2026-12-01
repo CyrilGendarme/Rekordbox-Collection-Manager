@@ -56,7 +56,7 @@ class RippedRecordsToTracksFeature(TabFeature):
         title = ttk.Label(
             wrapper,
             text="Ripped Records to Tracks",
-            font=("Segoe UI", 14, "bold"),
+            style="Title.TLabel",
         )
         title.grid(row=0, column=0, sticky="w", pady=(0, 8))
 
@@ -147,7 +147,7 @@ class RippedRecordsToTracksFeature(TabFeature):
         self.tree.column("duration", width=90, anchor="e")
         self.tree.grid(row=0, column=0, sticky="nsew")
 
-        status = ttk.Label(wrapper, textvariable=self.status_var, font=("Consolas", 10))
+        status = ttk.Label(wrapper, textvariable=self.status_var, style="Mono.TLabel")
         status.grid(row=3, column=0, sticky="w", pady=(10, 0))
 
     def _path_row(
