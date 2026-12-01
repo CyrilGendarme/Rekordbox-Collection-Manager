@@ -120,6 +120,10 @@ class AppController:
         ]
         self.window.register_features(self.features, controller=self)
 
+    def get_feature(self, name: str):
+        """Return the registered feature with this `name`, or None."""
+        return next((f for f in self.features if f.name == name), None)
+
     # === STATUS CALLBACKS ===
 
     def register_status_callback(self, callback: Callable[[str], None]) -> None:

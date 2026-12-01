@@ -89,7 +89,23 @@ class YoutubeDownloadFeature(ConfigSubtabFeature):
 
         self._load_rekordbox_taxonomy()
         self._create_widgets(main_frame)
+        self._notebook = context.notebook
+        self._main_frame = main_frame
         return main_frame
+
+    def open_url(self, url: str) -> bool:
+        """Switch to this tab with `url` filled in and load its metadata.
+
+        Returns False when a download/import is in progress.
+        """
+        if self._is_busy:
+            return False
+        self.url_var.set(url)
+        notebook = getattr(self, "_notebook", None)
+        if notebook is not None:
+            notebook.select(self._main_frame)
+        self.load_youtube_data()
+        return True
 
     def _create_widgets(self, parent: ttk.Frame) -> None:
         parent.columnconfigure(0, weight=1)

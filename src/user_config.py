@@ -47,6 +47,14 @@ class Settings(BaseSettings):
     TO_33RPM_OUTPUT_DIR: str = str(Path.cwd() / "to_33rpm_outputs")
     YOUTUBE_DOWNLOADS_DIR: str = str(Path.cwd() / "youtube_downloads")
 
+    # vars specific to collection vs YouTube checks
+    YOUTUBE_LIKES_PLAYLIST_URL: str = "https://www.youtube.com/playlist?list=LL"
+    # Browser yt-dlp reads YouTube cookies from (firefox, chrome, edge, brave...).
+    # Chrome/Edge on Windows often lock their cookie DB: firefox or a cookies.txt file is more reliable.
+    YOUTUBE_COOKIES_BROWSER: str = "firefox"
+    YOUTUBE_COOKIES_FILE: str = ""  # Netscape cookies.txt; takes precedence over the browser
+    YOUTUBE_MATCH_THRESHOLD: float = 0.75
+
     # vars specific to radio (push tracks to VPS)
     RADIO_LOCAL_DIR: str = ""
     RADIO_VPS_HOST: str = ""

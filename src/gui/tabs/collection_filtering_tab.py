@@ -5,6 +5,7 @@ from typing import List
 from ...data.models import Track
 from ..tab_system import FeatureContext, TabFeature
 from ..widgets import InfoLabel, TracksList
+from .collection_youtube_subtabs import YoutubeLikesSubtab, YoutubeNotFoundSubtab
 
 
 class CollectionFilteringFeature(TabFeature):
@@ -39,6 +40,16 @@ class CollectionFilteringFeature(TabFeature):
         less_played_tab.columnconfigure(0, weight=1)
         less_played_tab.rowconfigure(1, weight=1)
         subtabs.add(less_played_tab, text="Order tracks by less played")
+
+        self._youtube_not_found_tab = YoutubeNotFoundSubtab(
+            subtabs, context.root, context.controller
+        )
+        subtabs.add(self._youtube_not_found_tab, text="Not found on YouTube")
+
+        self._youtube_likes_tab = YoutubeLikesSubtab(
+            subtabs, context.root, context.controller
+        )
+        subtabs.add(self._youtube_likes_tab, text="YouTube likes not in collection")
 
         self._build_tags_filter_subtab(tags_tab)
         self._build_less_played_subtab(less_played_tab)
@@ -108,6 +119,8 @@ class CollectionFilteringFeature(TabFeature):
         self._prepare_track_metrics(self._all_tracks)
         self._refresh_tags_subtab()
         self._refresh_less_played_subtab()
+        self._youtube_not_found_tab.set_collection(self._all_tracks)
+        self._youtube_likes_tab.set_collection(self._all_tracks)
 
     def _refresh_tags_subtab(self) -> None:
         minimal_tags = self._get_minimal_tags_value()
