@@ -2,8 +2,10 @@
 Handles OS-level interactions: process checking, launching applications, waiting for windows, etc.
 """
 
+import re
 import subprocess
 import time
+from pathlib import Path
 import psutil
 import pygetwindow as gw
 import pyautogui
@@ -105,11 +107,36 @@ def is_rekordbox_running():
     return False
 
 
+_VERSION_DIR_REGEX = re.compile(r"^rekordbox \d+(\.\d+)*$", re.IGNORECASE)
+
+
+def resolve_rekordbox_exe_path():
+    """
+    Return the Rekordbox executable path. If the configured path no longer exists
+    (e.g. after an update changed the "rekordbox <version>" folder), look for the
+    most recent folder matching "rekordbox <version>" in the same parent directory.
+    """
+    configured = Path(REKORDBOX_EXE_PATH)
+    if configured.exists():
+        return str(configured)
+
+    install_root = configured.parent.parent
+    if install_root.is_dir():
+        candidates = []
+        for folder in install_root.iterdir():
+            exe = folder / configured.name
+            if _VERSION_DIR_REGEX.match(folder.name) and exe.is_file():
+                version = tuple(int(p) for p in folder.name.split(" ", 1)[1].split("."))
+                candidates.append((version, exe))
+        if candidates:
+            return str(max(candidates)[1])
+
+    raise FileNotFoundError(f"Rekordbox not found at {REKORDBOX_EXE_PATH}")
+
+
 def launch_rekordbox():
     """Launch rekordbox if not running."""
-    if not os.path.exists(REKORDBOX_EXE_PATH):
-        raise FileNotFoundError(f"Rekordbox not found at {REKORDBOX_EXE_PATH}")
-    subprocess.Popen([REKORDBOX_EXE_PATH])
+    subprocess.Popen([resolve_rekordbox_exe_path()])
 
 
 def wait_for_rekordbox(timeout=60):
