@@ -23,4 +23,5 @@ selenium
 pywin32
 screeninfo
 audioop-lts
--e ./libs/tkinter-ui-kit
+PyQt6>=6.6
+-e ./libs/tkinter-ui-kit[qt]

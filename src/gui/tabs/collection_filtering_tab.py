@@ -1,11 +1,19 @@
-import tkinter as tk
-from tkinter import ttk
 from typing import List
 
+from PyQt6.QtWidgets import QHBoxLayout, QLabel, QLineEdit, QTabWidget, QVBoxLayout, QWidget
+
 from ...data.models import Track
-from tk_ui_kit.tab_system import FeatureContext, TabFeature
-from tk_ui_kit.widgets import InfoLabel, TracksList
+from qt_ui_kit import InfoLabel, TracksList, accent_button
+from qt_ui_kit.tab_system import FeatureContext, TabFeature
+from qt_ui_kit.theme import SPACE_MD, SPACE_SM
 from .collection_youtube_subtabs import YoutubeLikesSubtab, YoutubeNotFoundSubtab
+
+
+def _page_layout(parent: QWidget) -> QVBoxLayout:
+    layout = QVBoxLayout(parent)
+    layout.setContentsMargins(SPACE_MD, SPACE_MD, SPACE_MD, SPACE_MD)
+    layout.setSpacing(SPACE_SM)
+    return layout
 
 
 class CollectionFilteringFeature(TabFeature):
@@ -15,41 +23,37 @@ class CollectionFilteringFeature(TabFeature):
 
     def __init__(self):
         self._all_tracks: List[Track] = []
-        self._minimal_tags_var = tk.StringVar(value="1")
+        self._minimal_tags_edit: QLineEdit | None = None
 
     def build_main_tab(self, context: FeatureContext):
-        main_frame = ttk.Frame(context.notebook)
-        context.notebook.add(main_frame, text="Collection Filtering")
+        main_frame = QWidget()
+        context.notebook.addTab(main_frame, "Collection Filtering")
 
         self._create_widgets(context, main_frame)
         return main_frame
 
-    def _create_widgets(self, context: FeatureContext, parent: ttk.Frame):
-        parent.columnconfigure(0, weight=1)
-        parent.rowconfigure(0, weight=1)
+    def _create_widgets(self, context: FeatureContext, parent: QWidget):
+        layout = QVBoxLayout(parent)
+        layout.setContentsMargins(0, 0, 0, 0)
 
-        subtabs = ttk.Notebook(parent)
-        subtabs.grid(row=0, column=0, sticky="nsew")
+        subtabs = QTabWidget()
+        layout.addWidget(subtabs)
 
-        tags_tab = ttk.Frame(subtabs)
-        tags_tab.columnconfigure(0, weight=1)
-        tags_tab.rowconfigure(2, weight=1)
-        subtabs.add(tags_tab, text="List tracks with n tags")
+        tags_tab = QWidget()
+        subtabs.addTab(tags_tab, "List tracks with n tags")
 
-        less_played_tab = ttk.Frame(subtabs)
-        less_played_tab.columnconfigure(0, weight=1)
-        less_played_tab.rowconfigure(1, weight=1)
-        subtabs.add(less_played_tab, text="Order tracks by less played")
+        less_played_tab = QWidget()
+        subtabs.addTab(less_played_tab, "Order tracks by less played")
 
         self._youtube_not_found_tab = YoutubeNotFoundSubtab(
-            subtabs, context.root, context.controller
+            context.root, context.controller
         )
-        subtabs.add(self._youtube_not_found_tab, text="Not found on YouTube")
+        subtabs.addTab(self._youtube_not_found_tab, "Not found on YouTube")
 
         self._youtube_likes_tab = YoutubeLikesSubtab(
-            subtabs, context.root, context.controller
+            context.root, context.controller
         )
-        subtabs.add(self._youtube_likes_tab, text="YouTube likes not in collection")
+        subtabs.addTab(self._youtube_likes_tab, "YouTube likes not in collection")
 
         self._build_tags_filter_subtab(tags_tab)
         self._build_less_played_subtab(less_played_tab)
@@ -58,32 +62,21 @@ class CollectionFilteringFeature(TabFeature):
             self._on_collection_loaded
         )
 
-    def _build_tags_filter_subtab(self, parent: ttk.Frame) -> None:
-        InfoLabel(
-            parent,
-            text="Show tracks having at least N tags.",
-        ).grid(row=0, column=0, sticky="w", padx=10, pady=(10, 6))
+    def _build_tags_filter_subtab(self, parent: QWidget) -> None:
+        layout = _page_layout(parent)
+        layout.addWidget(InfoLabel("Show tracks having at least N tags."))
 
-        controls = ttk.Frame(parent)
-        controls.grid(row=1, column=0, sticky="w", padx=10, pady=(0, 8))
-
-        ttk.Label(controls, text="Minimal number of tags:").pack(
-            side=tk.LEFT, padx=(0, 8)
-        )
-        ttk.Entry(
-            controls,
-            textvariable=self._minimal_tags_var,
-            width=6,
-        ).pack(side=tk.LEFT, padx=(0, 8))
-        ttk.Button(
-            controls,
-            text="Apply",
-            command=self._refresh_tags_subtab,
-            style="Accent.TButton",
-        ).pack(side=tk.LEFT)
+        controls = QHBoxLayout()
+        controls.setSpacing(SPACE_SM)
+        controls.addWidget(QLabel("Minimal number of tags:"))
+        self._minimal_tags_edit = QLineEdit("1")
+        self._minimal_tags_edit.setFixedWidth(self._minimal_tags_edit.fontMetrics().averageCharWidth() * 6 + 24)
+        controls.addWidget(self._minimal_tags_edit)
+        controls.addWidget(accent_button("Apply", on_click=self._refresh_tags_subtab))
+        controls.addStretch(1)
+        layout.addLayout(controls)
 
         self._tags_tracks_list = TracksList(
-            parent,
             columns=[
                 ("name", 260),
                 ("artist", 200),
@@ -92,16 +85,13 @@ class CollectionFilteringFeature(TabFeature):
                 ("tags_count", 90),
             ],
         )
-        self._tags_tracks_list.grid(row=2, column=0, sticky="nsew", padx=10, pady=(0, 10))
+        layout.addWidget(self._tags_tracks_list, 1)
 
-    def _build_less_played_subtab(self, parent: ttk.Frame) -> None:
-        InfoLabel(
-            parent,
-            text="Tracks ordered by play count (ascending).",
-        ).grid(row=0, column=0, sticky="w", padx=10, pady=(10, 6))
+    def _build_less_played_subtab(self, parent: QWidget) -> None:
+        layout = _page_layout(parent)
+        layout.addWidget(InfoLabel("Tracks ordered by play count (ascending)."))
 
         self._less_played_tracks_list = TracksList(
-            parent,
             columns=[
                 ("name", 260),
                 ("artist", 200),
@@ -110,9 +100,7 @@ class CollectionFilteringFeature(TabFeature):
                 ("play_count", 20),
             ],
         )
-        self._less_played_tracks_list.grid(
-            row=1, column=0, sticky="nsew", padx=10, pady=(0, 10)
-        )
+        layout.addWidget(self._less_played_tracks_list, 1)
 
     def _on_collection_loaded(self, tracks: List[Track]) -> None:
         self._all_tracks = list(tracks)
@@ -139,11 +127,11 @@ class CollectionFilteringFeature(TabFeature):
         self._less_played_tracks_list.set_tracks(ordered)
 
     def _get_minimal_tags_value(self) -> int:
-        value = self._minimal_tags_var.get().strip()
+        value = self._minimal_tags_edit.text().strip()
         try:
             return max(0, int(value))
         except ValueError:
-            self._minimal_tags_var.set("0")
+            self._minimal_tags_edit.setText("0")
             return 0
 
     @staticmethod

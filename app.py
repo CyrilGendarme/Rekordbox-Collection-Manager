@@ -11,7 +11,6 @@ import sys
 import threading
 from typing import Callable
 from pathlib import Path
-from tkinter import messagebox
 
 # Shared UI kit lives in the libs/tkinter-ui-kit git submodule. Make it importable
 # even when it was not pip-installed (pip install -e libs/tkinter-ui-kit).
@@ -19,6 +18,9 @@ _UI_KIT_DIR = Path(__file__).resolve().parent / "libs" / "tkinter-ui-kit"
 if _UI_KIT_DIR.is_dir() and str(_UI_KIT_DIR) not in sys.path:
     sys.path.insert(0, str(_UI_KIT_DIR))
 
+from PyQt6.QtWidgets import QApplication, QMessageBox
+
+from qt_ui_kit import apply_theme, call_in_ui
 from src.app_controller import AppController
 from src.utils import rekordbox_process
 
@@ -54,7 +56,7 @@ def _bootstrap_rekordbox() -> bool:
     if not rekordbox_process.is_rekordbox_running():
         rekordbox_process.launch_rekordbox()
         if not rekordbox_process.wait_for_rekordbox():
-            messagebox.showerror("Error", "Failed to launch Rekordbox.")
+            QMessageBox.critical(None, "Error", "Failed to launch Rekordbox.")
             return False
 
     rekordbox_process.make_rekordbox_fullscreen_on_main_screen()
@@ -73,6 +75,9 @@ def main() -> None:
         enable_hotkey = os.getenv("APP_ENABLE_CTRL_C_HOTKEY", "0") == "1"
         ensure_rekordbox = os.getenv("APP_ENSURE_REKORDBOX", "0") == "1"
 
+        app = QApplication(sys.argv)
+        apply_theme(app)
+
         if ensure_rekordbox and not _bootstrap_rekordbox():
             sys.exit(1)
 
@@ -82,7 +87,8 @@ def main() -> None:
             root = controller.window.root
             threading.Thread(
                 target=_listen_for_ctrl_c,
-                args=(lambda: root.after(0, root.destroy),),
+                # The hotkey fires on the listener thread: close on the GUI thread.
+                args=(lambda: call_in_ui(root.close),),
                 daemon=True,
             ).start()
 

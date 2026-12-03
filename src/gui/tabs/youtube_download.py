@@ -6,10 +6,22 @@ import os
 import tempfile
 import threading
 import time
-import tkinter as tk
 from pathlib import Path
-from tkinter import filedialog, messagebox, ttk
 from typing import Optional
+
+from PyQt6.QtWidgets import (
+    QCheckBox,
+    QComboBox,
+    QGridLayout,
+    QGroupBox,
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QMessageBox,
+    QPushButton,
+    QVBoxLayout,
+    QWidget,
+)
 
 from src.core.youtube_download.actions import (
     download_audio_as_mp3,
@@ -23,8 +35,25 @@ from src.services.audio_metadata_service import write_metadata_to_mp3
 from src.services import complete_track_metadata
 from src.core.to_33rpm.processing import render_33rpm_preview
 from src.data import RekordboxDAO
-from tk_ui_kit.tab_system import ConfigSubtabFeature, FeatureContext
-from tk_ui_kit.widgets import AudioPreviewPlayer, ScrollableFrame
+from qt_ui_kit import (
+    AudioPreviewPlayer,
+    ScrollableFrame,
+    accent_button,
+    accent_label,
+    call_in_ui,
+    dim_label,
+)
+from qt_ui_kit.tab_system import ConfigSubtabFeature, FeatureContext
+from qt_ui_kit.theme import SPACE_MD, SPACE_SM, SPACE_XS
+from src.gui.widgets import (
+    BoundValue,
+    ask_directory,
+    ask_open_filename,
+    bind_checkbox,
+    bind_combobox,
+    bind_label,
+    bind_line_edit,
+)
 from src.user_config import persist_setting, settings
 
 PENDING_YOUTUBE_DOWNLOADS_FILE = Path.cwd() / ".youtube_download_pending_cleanup.json"
@@ -35,40 +64,41 @@ class YoutubeDownloadFeature(ConfigSubtabFeature):
     config_tab_title = "YouTube Download"
 
     def __init__(self):
-        self.root: tk.Tk | None = None
+        self.root: QWidget | None = None
         self.controller = None
 
         self.selected_file = ""
         self.youtube_info: dict = {}
 
-        self.url_var = tk.StringVar()
+        self.url_var = BoundValue("")
         configured_download_dir = (settings.YOUTUBE_DOWNLOADS_DIR or "").strip()
         if not configured_download_dir:
             configured_download_dir = str(Path.cwd() / "youtube_downloads")
-        self.youtube_dir_var = tk.StringVar(value=configured_download_dir)
+        self.youtube_dir_var = BoundValue(configured_download_dir)
 
-        self.file_var = tk.StringVar(value="No file selected")
-        self.preview_source_var = tk.StringVar(value="")
-        self.video_title_var = tk.StringVar()
-        self.track_title_var = tk.StringVar()
-        self.artist_var = tk.StringVar()
-        self.album_var = tk.StringVar()
-        self.year_var = tk.StringVar()
-        self.label_var = tk.StringVar()
-        self.genre_var = tk.StringVar()
-        self.import_original_to_rekordbox_var = tk.BooleanVar(value=True)
+        self.file_var = BoundValue("No file selected")
+        self.preview_source_var = BoundValue("")
+        self.video_title_var = BoundValue("")
+        self.track_title_var = BoundValue("")
+        self.artist_var = BoundValue("")
+        self.album_var = BoundValue("")
+        self.year_var = BoundValue("")
+        self.label_var = BoundValue("")
+        self.genre_var = BoundValue("")
+        self.import_original_to_rekordbox_var = BoundValue(True)
 
         self.available_genres: list[str] = []
         self.available_tags: list[str] = []
-        self.tag_vars: dict[str, tk.BooleanVar] = {}
-        self.tag_category_frames: dict[str, ttk.Frame] = {}
+        self.tag_vars: dict[str, BoundValue] = {}
+        self.tag_category_frames: dict[str, QVBoxLayout] = {}
 
-        self.tags_frame: ttk.LabelFrame | None = None
-        self.genre_combobox: ttk.Combobox | None = None
+        self.tags_frame: QGroupBox | None = None
+        self._tags_grid: QGridLayout | None = None
+        self.genre_combobox: QComboBox | None = None
         self.preview_player: AudioPreviewPlayer | None = None
 
         self._is_busy = False
-        self.status_var = tk.StringVar(value="Ready")
+        self.status_var = BoundValue("Ready")
         self._cleanup_lock = threading.Lock()
         self._generated_download_paths: set[str] = set()
         self._imported_download_paths: set[str] = set()
@@ -77,15 +107,15 @@ class YoutubeDownloadFeature(ConfigSubtabFeature):
         self._original_download_path = ""
         self._original_download_url = ""
 
-    def build_main_tab(self, context: FeatureContext) -> Optional[ttk.Frame]:
+    def build_main_tab(self, context: FeatureContext) -> Optional[QWidget]:
         self.root = context.root
         self.controller = context.controller
 
         self._register_cleanup_hook()
         self._cleanup_stale_unimported_downloads()
 
-        main_frame = ttk.Frame(context.notebook)
-        context.notebook.add(main_frame, text="YouTube Download")
+        main_frame = QWidget()
+        context.notebook.addTab(main_frame, "YouTube Download")
 
         self._load_rekordbox_taxonomy()
         self._create_widgets(main_frame)
@@ -103,185 +133,116 @@ class YoutubeDownloadFeature(ConfigSubtabFeature):
         self.url_var.set(url)
         notebook = getattr(self, "_notebook", None)
         if notebook is not None:
-            notebook.select(self._main_frame)
+            notebook.setCurrentWidget(self._main_frame)
         self.load_youtube_data()
         return True
 
-    def _create_widgets(self, parent: ttk.Frame) -> None:
-        parent.columnconfigure(0, weight=1)
-        parent.rowconfigure(0, weight=1)
+    def _create_widgets(self, parent: QWidget) -> None:
+        outer = QVBoxLayout(parent)
+        outer.setContentsMargins(0, 0, 0, 0)
 
-        scrollable = ScrollableFrame(parent)
-        scrollable.grid(row=0, column=0, sticky="nsew")
-        scrollable.get_frame().columnconfigure(0, weight=1)
+        scrollable = ScrollableFrame()
+        outer.addWidget(scrollable)
 
-        wrapper = ttk.Frame(scrollable.get_frame())
-        wrapper.grid(row=0, column=0, sticky="nsew")
-        wrapper.columnconfigure(1, weight=1)
+        wrapper = QGridLayout()
+        wrapper.setHorizontalSpacing(SPACE_SM)
+        wrapper.setVerticalSpacing(SPACE_XS)
+        wrapper.setColumnStretch(1, 1)
+        scrollable.get_layout().addLayout(wrapper)
 
-        ttk.Label(wrapper, text="YouTube URL (required):").grid(
-            row=0, column=0, sticky="w"
-        )
-        ttk.Entry(wrapper, textvariable=self.url_var).grid(
-            row=0, column=1, sticky="ew"
-        )
-        ttk.Button(
-            wrapper, text="Load YouTube data", command=self.load_youtube_data
-        ).grid(row=0, column=2, sticky="e")
+        def button(text: str, command) -> QPushButton:
+            btn = QPushButton(text)
+            btn.clicked.connect(lambda _checked=False: command())
+            return btn
 
-        ttk.Label(wrapper, text="Download folder:").grid(
-            row=1, column=0, sticky="w"
-        )
-        ttk.Entry(wrapper, textvariable=self.youtube_dir_var).grid(
-            row=1, column=1, sticky="ew"
-        )
-        ttk.Button(
-            wrapper, text="Choose folder", command=self._choose_youtube_dir
-        ).grid(row=1, column=2, sticky="e")
+        def entry(var: BoundValue, read_only: bool = False) -> QLineEdit:
+            edit = bind_line_edit(var, QLineEdit())
+            edit.setReadOnly(read_only)
+            return edit
 
-        ttk.Label(wrapper, text="Loaded file:").grid(
-            row=2, column=0, sticky="w"
-        )
-        ttk.Label(wrapper, textvariable=self.file_var, anchor="w").grid(
-            row=2, column=1, sticky="ew"
-        )
-        ttk.Button(wrapper, text="Choose file", command=self.select_file).grid(
-            row=2, column=2, sticky="e"
-        )
+        wrapper.addWidget(QLabel("YouTube URL (required):"), 0, 0)
+        wrapper.addWidget(entry(self.url_var), 0, 1)
+        wrapper.addWidget(button("Load YouTube data", self.load_youtube_data), 0, 2)
 
-        ttk.Label(wrapper, text="Prelisten source:").grid(
-            row=3, column=0, sticky="w"
-        )
-        ttk.Entry(wrapper, textvariable=self.preview_source_var).grid(
-            row=3, column=1, sticky="ew"
-        )
-        preview_actions = ttk.Frame(wrapper)
-        preview_actions.grid(row=3, column=2, sticky="e")
-        ttk.Button(
-            preview_actions, text="Use loaded", command=self.use_loaded_file_for_preview
-        ).pack(side=tk.LEFT)
-        ttk.Button(
-            preview_actions, text="Choose", command=self.choose_preview_source_file
-        ).pack(side=tk.LEFT, padx=(6, 0))
+        wrapper.addWidget(QLabel("Download folder:"), 1, 0)
+        wrapper.addWidget(entry(self.youtube_dir_var), 1, 1)
+        wrapper.addWidget(button("Choose folder", self._choose_youtube_dir), 1, 2)
 
-        ttk.Checkbutton(
-            wrapper,
-            text="Also import original track into Rekordbox collection",
-            variable=self.import_original_to_rekordbox_var,
-        ).grid(row=4, column=0, columnspan=3, sticky="w", pady=(4, 0))
+        wrapper.addWidget(QLabel("Loaded file:"), 2, 0)
+        wrapper.addWidget(bind_label(self.file_var, QLabel()), 2, 1)
+        wrapper.addWidget(button("Choose file", self.select_file), 2, 2)
 
-        ttk.Label(wrapper, text="YouTube title:").grid(
-            row=5, column=0, sticky="w"
-        )
-        ttk.Entry(wrapper, textvariable=self.video_title_var, state="readonly").grid(
-            row=5, column=1, columnspan=2, sticky="ew"
+        wrapper.addWidget(QLabel("Prelisten source:"), 3, 0)
+        wrapper.addWidget(entry(self.preview_source_var), 3, 1)
+        preview_actions = QHBoxLayout()
+        preview_actions.setSpacing(SPACE_XS)
+        preview_actions.addWidget(button("Use loaded", self.use_loaded_file_for_preview))
+        preview_actions.addWidget(button("Choose", self.choose_preview_source_file))
+        wrapper.addLayout(preview_actions, 3, 2)
+
+        wrapper.addWidget(
+            bind_checkbox(
+                self.import_original_to_rekordbox_var,
+                QCheckBox("Also import original track into Rekordbox collection"),
+            ),
+            4, 0, 1, 3,
         )
 
-        ttk.Label(wrapper, text="Track title:").grid(
-            row=6, column=0, sticky="w"
-        )
-        ttk.Entry(wrapper, textvariable=self.track_title_var).grid(
-            row=6, column=1, columnspan=2, sticky="ew"
-        )
+        wrapper.addWidget(QLabel("YouTube title:"), 5, 0)
+        wrapper.addWidget(entry(self.video_title_var, read_only=True), 5, 1, 1, 2)
 
-        ttk.Label(wrapper, text="Artist name:").grid(
-            row=7, column=0, sticky="w"
-        )
-        ttk.Entry(wrapper, textvariable=self.artist_var).grid(
-            row=7, column=1, columnspan=2, sticky="ew"
-        )
+        for row, (label, var) in enumerate(
+            (
+                ("Track title:", self.track_title_var),
+                ("Artist name:", self.artist_var),
+                ("Album name:", self.album_var),
+                ("Year:", self.year_var),
+                ("Label:", self.label_var),
+            ),
+            start=6,
+        ):
+            wrapper.addWidget(QLabel(label), row, 0)
+            wrapper.addWidget(entry(var), row, 1, 1, 2)
 
-        ttk.Label(wrapper, text="Album name:").grid(
-            row=8, column=0, sticky="w"
-        )
-        ttk.Entry(wrapper, textvariable=self.album_var).grid(
-            row=8, column=1, columnspan=2, sticky="ew"
-        )
+        wrapper.addWidget(QLabel("Genre:"), 11, 0)
+        self.genre_combobox = QComboBox()
+        self.genre_combobox.addItems(self.available_genres)
+        # Read-only when Rekordbox genres are known, free text otherwise.
+        self.genre_combobox.setEditable(not self.available_genres)
+        bind_combobox(self.genre_var, self.genre_combobox)
+        wrapper.addWidget(self.genre_combobox, 11, 1, 1, 2)
 
-        ttk.Label(wrapper, text="Year:").grid(
-            row=9, column=0, sticky="w"
-        )
-        ttk.Entry(wrapper, textvariable=self.year_var).grid(
-            row=9, column=1, columnspan=2, sticky="ew"
-        )
-
-        ttk.Label(wrapper, text="Label:").grid(
-            row=10, column=0, sticky="w"
-        )
-        ttk.Entry(wrapper, textvariable=self.label_var).grid(
-            row=10, column=1, columnspan=2, sticky="ew"
-        )
-
-        ttk.Label(wrapper, text="Genre:").grid(
-            row=11, column=0, sticky="w"
-        )
-        self.genre_combobox = ttk.Combobox(
-            wrapper,
-            textvariable=self.genre_var,
-            values=self.available_genres,
-            state="readonly" if self.available_genres else "normal",
-        )
-        self.genre_combobox.grid(
-            row=11, column=1, columnspan=2, sticky="ew"
-        )
-
-        self.tags_frame = ttk.LabelFrame(wrapper, text="Tags from Rekordbox")
-        self.tags_frame.grid(
-            row=12, column=0, columnspan=3, sticky="ew"
-        )
+        self.tags_frame = QGroupBox("Tags from Rekordbox")
+        self._tags_grid = QGridLayout(self.tags_frame)
+        self._tags_grid.setHorizontalSpacing(SPACE_MD)
         for column in range(5):
-            self.tags_frame.columnconfigure(column, weight=1)
+            self._tags_grid.setColumnStretch(column, 1)
+        wrapper.addWidget(self.tags_frame, 12, 0, 1, 3)
         self._build_tag_checkboxes()
 
-        btn_row = ttk.Frame(wrapper)
-        btn_row.grid(row=13, column=0, columnspan=3, sticky="ew")
-        btn_row.columnconfigure(0, weight=1)
-        btn_row.columnconfigure(1, weight=1)
-        btn_row.columnconfigure(2, weight=1)
-        btn_row.columnconfigure(3, weight=1)
-        btn_row.columnconfigure(4, weight=1)
-
-        ttk.Button(
-            btn_row,
-            text="Validate + Enrich metadata",
-            command=self.validate_and_enrich_metadata,
-        ).grid(row=0, column=0, sticky="w")
-
-        ttk.Button(btn_row, text="Save metadata", command=self.save_metadata).grid(
-            row=0, column=1, sticky="w"
+        btn_row = QHBoxLayout()
+        btn_row.setSpacing(SPACE_SM)
+        btn_row.addWidget(button("Validate + Enrich metadata", self.validate_and_enrich_metadata))
+        btn_row.addWidget(button("Save metadata", self.save_metadata))
+        btn_row.addWidget(button("Try 33RPM", self.try_33rpm_preview))
+        btn_row.addWidget(button("Add 33RPM to Rekordbox", self.add_33rpm_to_rekordbox))
+        btn_row.addStretch(1)
+        btn_row.addWidget(
+            accent_button("Download + Add to Rekordbox", on_click=self.download_and_add_to_rekordbox)
         )
+        wrapper.setRowMinimumHeight(13, SPACE_SM)
+        wrapper.addLayout(btn_row, 14, 0, 1, 3)
 
-        ttk.Button(btn_row, text="Try 33RPM", command=self.try_33rpm_preview).grid(
-            row=0, column=2, sticky="w"
-        )
-
-        ttk.Button(
-            btn_row,
-            text="Add 33RPM to Rekordbox",
-            command=self.add_33rpm_to_rekordbox,
-        ).grid(row=0, column=3, sticky="w")
-
-        ttk.Button(
-            btn_row,
-            text="Download + Add to Rekordbox",
-            style="Accent.TButton",
-            command=self.download_and_add_to_rekordbox,
-        ).grid(row=0, column=4, sticky="e")
-
-        self.preview_player = AudioPreviewPlayer(wrapper, title="In-app preview player")
-        self.preview_player.frame.grid(row=14, column=0, columnspan=3, sticky="ew", pady=(8, 0))
+        self.preview_player = AudioPreviewPlayer(title="In-app preview player")
+        wrapper.addWidget(self.preview_player, 15, 0, 1, 3)
 
         help_text = (
             "Flow: 1) Enter one URL  2) Load YouTube data  3) Validate title+artist "
             "4) Enrich metadata  5) Download + Add to Rekordbox"
         )
-        ttk.Label(wrapper, text=help_text, anchor="w", style="Dim.TLabel").grid(
-            row=15, column=0, columnspan=3, sticky="ew"
-        )
+        wrapper.addWidget(dim_label(help_text), 16, 0, 1, 3)
 
-        ttk.Label(
-            wrapper, textvariable=self.status_var, style="Dim.TLabel", anchor="w"
-        ).grid(row=16, column=0, columnspan=3, sticky="ew")
+        wrapper.addWidget(bind_label(self.status_var, dim_label("")), 17, 0, 1, 3)
 
     def _set_busy(self, value: bool, status: str = "") -> None:
         self._is_busy = value
@@ -297,21 +258,19 @@ class YoutubeDownloadFeature(ConfigSubtabFeature):
         )
 
     def _build_tag_checkboxes(self) -> None:
-        if self.tags_frame is None:
+        if self.tags_frame is None or self._tags_grid is None:
             return
 
-        for child in self.tags_frame.winfo_children():
-            child.destroy()
+        while self._tags_grid.count():
+            item = self._tags_grid.takeAt(0)
+            widget = item.widget()
+            if widget is not None:
+                widget.deleteLater()
         self.tag_category_frames = {}
         self.tag_vars = {}
 
         if not self.available_tags:
-            ttk.Label(
-                self.tags_frame,
-                text="No tags found in Rekordbox collection.",
-                anchor="w",
-                style="Dim.TLabel",
-            ).grid(row=0, column=0, sticky="w")
+            self._tags_grid.addWidget(dim_label("No tags found in Rekordbox collection."), 0, 0)
             return
 
         category_order = (
@@ -346,33 +305,26 @@ class YoutubeDownloadFeature(ConfigSubtabFeature):
         for category in categories:
             host = self.tag_category_frames[category]
             for idx, tag_name in enumerate(sorted(grouped[category], key=str.lower)):
-                var = tk.BooleanVar(value=False)
+                var = BoundValue(False)
                 self.tag_vars[tag_name] = var
-                ttk.Checkbutton(host, text=tag_name, variable=var).grid(
-                    row=idx, column=0, sticky="w"
-                )
+                host.addWidget(bind_checkbox(var, QCheckBox(tag_name)))
+            host.addStretch(1)
 
     def _create_category_tag_panel(self, category: str, row: int, column: int) -> None:
-        if self.tags_frame is None:
+        if self.tags_frame is None or self._tags_grid is None:
             return
 
-        wrapper = ttk.Frame(self.tags_frame)
-        wrapper.grid(row=row, column=column, sticky="nsew")
-        wrapper.columnconfigure(0, weight=1)
-        wrapper.rowconfigure(1, weight=1)
+        wrapper = QWidget()
+        layout = QVBoxLayout(wrapper)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(0)
+        layout.addWidget(accent_label(category))
+        self._tags_grid.addWidget(wrapper, row, column)
 
-        ttk.Label(wrapper, text=category, style="Accent.TLabel").grid(
-            row=0, column=0, sticky="w"
-        )
-
-        inner = ttk.Frame(wrapper)
-        inner.grid(row=1, column=0, sticky="nsew")
-        inner.columnconfigure(0, weight=1)
-
-        self.tag_category_frames[category] = inner
+        self.tag_category_frames[category] = layout
 
     def _choose_youtube_dir(self) -> None:
-        path = filedialog.askdirectory(title="Select download folder")
+        path = ask_directory(self.root, title="Select download folder")
         if path:
             self._apply_youtube_download_dir(path)
 
@@ -385,27 +337,31 @@ class YoutubeDownloadFeature(ConfigSubtabFeature):
         persist_setting("YOUTUBE_DOWNLOADS_DIR", cleaned)
         self.status_var.set("YouTube downloads folder updated.")
 
-    def _create_config_widgets(self, context: FeatureContext, parent: ttk.Frame) -> None:
-        parent.columnconfigure(0, weight=1)
+    def _create_config_widgets(self, context: FeatureContext, parent: QWidget) -> None:
+        page = QVBoxLayout(parent)
+        page.setContentsMargins(SPACE_MD, SPACE_MD, SPACE_MD, SPACE_MD)
 
-        wrapper = ttk.LabelFrame(parent, text="YouTube Download Folder", padding=10)
-        wrapper.grid(row=0, column=0, sticky="ew", padx=10, pady=10)
-        wrapper.columnconfigure(1, weight=1)
+        wrapper = QGroupBox("YouTube Download Folder")
+        grid = QGridLayout(wrapper)
+        grid.setHorizontalSpacing(SPACE_SM)
+        grid.setVerticalSpacing(SPACE_SM)
+        grid.setColumnStretch(1, 1)
 
-        ttk.Label(wrapper, text="Downloads folder:").grid(row=0, column=0, sticky="w")
-        ttk.Entry(wrapper, textvariable=self.youtube_dir_var).grid(
-            row=0, column=1, sticky="ew", padx=(8, 8)
+        grid.addWidget(QLabel("Downloads folder:"), 0, 0)
+        grid.addWidget(bind_line_edit(self.youtube_dir_var, QLineEdit()), 0, 1)
+        choose_btn = QPushButton("Choose Folder")
+        choose_btn.clicked.connect(lambda _checked=False: self._choose_youtube_dir())
+        grid.addWidget(choose_btn, 0, 2)
+
+        grid.addWidget(
+            accent_button(
+                "Apply",
+                on_click=lambda: self._apply_youtube_download_dir(self.youtube_dir_var.get()),
+            ),
+            1, 0, 1, 3,
         )
-        ttk.Button(wrapper, text="Choose Folder", command=self._choose_youtube_dir).grid(
-            row=0, column=2, sticky="e"
-        )
-
-        ttk.Button(
-            wrapper,
-            text="Apply",
-            style="Accent.TButton",
-            command=lambda: self._apply_youtube_download_dir(self.youtube_dir_var.get()),
-        ).grid(row=1, column=0, columnspan=3, sticky="ew", pady=(8, 0))
+        page.addWidget(wrapper)
+        page.addStretch(1)
 
     def _register_cleanup_hook(self) -> None:
         if self._cleanup_hook_registered:
@@ -529,7 +485,8 @@ class YoutubeDownloadFeature(ConfigSubtabFeature):
                 pass
 
     def choose_preview_source_file(self) -> None:
-        path = filedialog.askopenfilename(
+        path = ask_open_filename(
+            self.root,
             title="Select file to prelisten in 33RPM",
             filetypes=[
                 ("Audio files", "*.mp3 *.m4a *.aac *.wav *.flac *.ogg *.opus"),
@@ -598,13 +555,10 @@ class YoutubeDownloadFeature(ConfigSubtabFeature):
 
             self.youtube_info = info
             if self.root is not None:
-                self.root.after(
-                    0,
-                    lambda: self._on_youtube_data_loaded(info, url),
-                )
+                call_in_ui(self._on_youtube_data_loaded, info, url)
         except Exception as exc:
             if self.root is not None:
-                self.root.after(0, lambda error=str(exc): self._on_youtube_data_load_failed(error))
+                call_in_ui(self._on_youtube_data_load_failed, str(exc))
 
     def _on_youtube_data_loaded(self, info: dict, url: str) -> None:
         if url != self._loaded_url:
@@ -660,15 +614,10 @@ class YoutubeDownloadFeature(ConfigSubtabFeature):
                 title=title, artist=artist, album=album
             )
             if self.root is not None:
-                self.root.after(
-                    0, lambda: self._on_validate_and_enrich_done(completion)
-                )
+                call_in_ui(self._on_validate_and_enrich_done, completion)
         except Exception as exc:
             if self.root is not None:
-                self.root.after(
-                    0,
-                    lambda: self._on_validate_and_enrich_failed(str(exc)),
-                )
+                call_in_ui(self._on_validate_and_enrich_failed, str(exc))
 
     def _on_validate_and_enrich_done(self, completion) -> None:
         if completion.album and completion.album != self.album_var.get().strip():
@@ -682,10 +631,10 @@ class YoutubeDownloadFeature(ConfigSubtabFeature):
             self._set_busy(False, f"Metadata enriched from {completion.source}.")
         else:
             self._set_busy(False, "No metadata enrichment found.")
-            messagebox.showwarning(
+            QMessageBox.warning(
+                self.root,
                 "No enrichment found",
                 "Could not retrieve extra metadata from Discogs/Bandcamp for this query.",
-                parent=self.root,
             )
 
     def _on_validate_and_enrich_failed(self, details: str) -> None:
@@ -693,7 +642,8 @@ class YoutubeDownloadFeature(ConfigSubtabFeature):
         self._show_error("Enrichment failed", details)
 
     def select_file(self) -> None:
-        path = filedialog.askopenfilename(
+        path = ask_open_filename(
+            self.root,
             title="Select audio file",
             filetypes=[
                 ("MP3 files", "*.mp3"),
@@ -779,12 +729,9 @@ class YoutubeDownloadFeature(ConfigSubtabFeature):
             self._track_generated_download(downloaded_path)
 
             # Now render 33RPM preview
-            self.root.after(
-                0,
-                lambda path=downloaded_path: self._render_33rpm_from_path(path),
-            )
+            call_in_ui(self._render_33rpm_from_path, downloaded_path)
         except Exception as exc:
-            self.root.after(0, lambda error=str(exc): self._on_33rpm_preview_failed(error))
+            call_in_ui(self._on_33rpm_preview_failed, str(exc))
 
     def _render_33rpm_from_path(self, source_path: str) -> None:
         """Render 33RPM preview from an already-available audio path."""
@@ -812,9 +759,9 @@ class YoutubeDownloadFeature(ConfigSubtabFeature):
 
             render_33rpm_preview(source_file, preview_path)
             self._track_generated_download(str(preview_path))
-            self.root.after(0, lambda: self._on_33rpm_preview_ready(preview_path))
+            call_in_ui(self._on_33rpm_preview_ready, preview_path)
         except Exception as exc:
-            self.root.after(0, lambda: self._on_33rpm_preview_failed(str(exc)))
+            call_in_ui(self._on_33rpm_preview_failed, str(exc))
 
     def _on_33rpm_preview_ready(self, preview_path: Path) -> None:
         self._set_busy(False, f"33RPM preview ready: {preview_path}")
@@ -834,10 +781,10 @@ class YoutubeDownloadFeature(ConfigSubtabFeature):
                 self._show_error("33RPM preview failed", str(exc))
                 return
 
-        messagebox.showinfo(
+        QMessageBox.information(
+            self.root,
             "33RPM preview",
             f"Preview rendered and loaded in player:\n{preview_path}",
-            parent=self.root,
         )
 
     def _on_33rpm_preview_failed(self, details: str) -> None:
@@ -907,10 +854,7 @@ class YoutubeDownloadFeature(ConfigSubtabFeature):
 
             with RekordboxDAO() as dao:
                 if dao.find_track_by_title_artist(title, artist):
-                    self.root.after(
-                        0,
-                        lambda: self._on_duplicate_track(title, artist),
-                    )
+                    call_in_ui(self._on_duplicate_track, title, artist)
                     return
 
                 track = dao.add_audio_file_as_track(preview_path)
@@ -927,19 +871,16 @@ class YoutubeDownloadFeature(ConfigSubtabFeature):
                     tags=selected_tags,
                 )
 
-            self.root.after(
-                0,
-                lambda: self._on_33rpm_added_successfully(preview_path),
-            )
+            call_in_ui(self._on_33rpm_added_successfully, preview_path)
         except Exception as exc:
-            self.root.after(0, lambda error=str(exc): self._on_33rpm_add_failed(error))
+            call_in_ui(self._on_33rpm_add_failed, str(exc))
 
     def _on_33rpm_added_successfully(self, preview_path: str) -> None:
         self._set_busy(False, "33RPM track added to Rekordbox successfully!")
-        messagebox.showinfo(
+        QMessageBox.information(
+            self.root,
             "Success",
             f"33RPM track has been added to your Rekordbox collection.\nFile: {preview_path}",
-            parent=self.root,
         )
 
     def _on_33rpm_add_failed(self, details: str) -> None:
@@ -976,11 +917,11 @@ class YoutubeDownloadFeature(ConfigSubtabFeature):
                 genre=genre_text,
                 tags=selected_tags,
             )
-            messagebox.showinfo(
+            QMessageBox.information(
+                self.root,
                 "Saved as JSON",
                 "Selected file is not an MP3. Metadata was saved in a sidecar JSON file:\n"
                 f"{metadata_path}",
-                parent=self.root,
             )
             self.status_var.set("Metadata saved to sidecar JSON.")
             return
@@ -1046,10 +987,7 @@ class YoutubeDownloadFeature(ConfigSubtabFeature):
             if import_original:
                 with RekordboxDAO() as dao:
                     if dao.find_track_by_title_artist(title, artist):
-                        self.root.after(
-                            0,
-                            lambda: self._on_duplicate_track(title, artist),
-                        )
+                        call_in_ui(self._on_duplicate_track, title, artist)
                         return
 
             downloaded_path = self._get_cached_original(url)
@@ -1096,12 +1034,7 @@ class YoutubeDownloadFeature(ConfigSubtabFeature):
             if import_original:
                 with RekordboxDAO() as dao:
                     if dao.find_track_by_title_artist(title, artist):
-                        self.root.after(
-                            0,
-                            lambda: self._on_duplicate_track(
-                                title, artist, downloaded_path
-                            ),
-                        )
+                        call_in_ui(self._on_duplicate_track, title, artist, downloaded_path)
                         return
 
                     track = dao.add_audio_file_as_track(downloaded_path)
@@ -1121,16 +1054,9 @@ class YoutubeDownloadFeature(ConfigSubtabFeature):
                     actual_tags = dao.get_track_tags(track.ID)
                     imported_track_id = str(track.ID)
 
-            self.root.after(
-                0,
-                lambda path=downloaded_path, tags=actual_tags, tid=imported_track_id: self._on_download_success(
-                    path,
-                    tags,
-                    tid,
-                ),
-            )
+            call_in_ui(self._on_download_success, downloaded_path, actual_tags, imported_track_id)
         except Exception as exc:
-            self.root.after(0, lambda error=str(exc): self._on_download_failure(error))
+            call_in_ui(self._on_download_failure, str(exc))
 
     def _on_download_success(
         self,
@@ -1148,7 +1074,8 @@ class YoutubeDownloadFeature(ConfigSubtabFeature):
         else:
             self._set_busy(False, "Download completed successfully.")
 
-        messagebox.showinfo(
+        QMessageBox.information(
+            self.root,
             "Success",
             (
                 "Track downloaded successfully.\n"
@@ -1159,7 +1086,6 @@ class YoutubeDownloadFeature(ConfigSubtabFeature):
                     else "Original track import to Rekordbox was skipped."
                 )
             ),
-            parent=self.root,
         )
 
     def _on_download_failure(self, details: str) -> None:
@@ -1175,10 +1101,10 @@ class YoutubeDownloadFeature(ConfigSubtabFeature):
             if not self.preview_source_var.get().strip():
                 self.preview_source_var.set(downloaded_path)
         self._set_busy(False, "Track already exists in the Rekordbox collection.")
-        messagebox.showwarning(
+        QMessageBox.warning(
+            self.root,
             "Duplicate track",
             f'"{title}" by {artist} is already in your Rekordbox collection.',
-            parent=self.root,
         )
 
     def _validate_metadata_inputs(
@@ -1215,4 +1141,4 @@ class YoutubeDownloadFeature(ConfigSubtabFeature):
             return None
 
     def _show_error(self, title: str, message: str) -> None:
-        messagebox.showerror(title, message, parent=self.root)
+        QMessageBox.critical(self.root, title, message)

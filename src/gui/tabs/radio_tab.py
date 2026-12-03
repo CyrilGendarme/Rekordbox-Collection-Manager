@@ -1,14 +1,28 @@
 from __future__ import annotations
 
 import threading
-import tkinter as tk
 from pathlib import Path
-from tkinter import filedialog, messagebox, simpledialog, ttk
 from typing import Optional
 
+from PyQt6.QtWidgets import (
+    QCheckBox,
+    QGridLayout,
+    QGroupBox,
+    QHBoxLayout,
+    QInputDialog,
+    QLabel,
+    QLineEdit,
+    QMessageBox,
+    QPushButton,
+    QVBoxLayout,
+    QWidget,
+)
+
 from src.core.radio_sync import SyncResult, VpsTarget, sync_to_vps, target_from_settings
-from tk_ui_kit.tab_system import ConfigSubtabFeature, FeatureContext
-from tk_ui_kit.widgets import LogView
+from qt_ui_kit import LogView, accent_button, call_in_ui, dim_label
+from qt_ui_kit.tab_system import ConfigSubtabFeature, FeatureContext
+from qt_ui_kit.theme import SPACE_MD, SPACE_SM, SPACE_XS
+from src.gui.widgets import BoundValue, ask_directory, bind_label, bind_line_edit
 from src.user_config import persist_setting, settings
 
 
@@ -32,59 +46,61 @@ class RadioFeature(ConfigSubtabFeature):
     )
 
     def __init__(self):
-        self.root: tk.Tk | None = None
-        self.vars = {key: tk.StringVar(value=str(getattr(settings, key))) for key, _ in self._FIELDS}
+        self.root: QWidget | None = None
+        self.vars = {key: BoundValue(str(getattr(settings, key))) for key, _ in self._FIELDS}
         self.config_vars = {
-            key: tk.StringVar(value=str(getattr(settings, key))) for key, _ in self._CONFIG_FIELDS
+            key: BoundValue(str(getattr(settings, key))) for key, _ in self._CONFIG_FIELDS
         }
-        self.config_status_var = tk.StringVar(value="")
-        self.status_var = tk.StringVar(value="Configure the VPS, then push tracks.")
-        self.sync_metadata_var = tk.BooleanVar(value=True)
+        self.config_status_var = BoundValue("")
+        self.status_var = BoundValue("Configure the VPS, then push tracks.")
+        self.sync_metadata_check: QCheckBox | None = None
         self.log: LogView | None = None
-        self._buttons: list[ttk.Button] = []
+        self._buttons: list[QPushButton] = []
 
-    def build_main_tab(self, context: FeatureContext) -> Optional[ttk.Frame]:
+    def build_main_tab(self, context: FeatureContext) -> Optional[QWidget]:
         self.root = context.root
-        main_frame = ttk.Frame(context.notebook)
-        context.notebook.add(main_frame, text="Radio")
+        main_frame = QWidget()
+        context.notebook.addTab(main_frame, "Radio")
         self._create_widgets(main_frame)
         return main_frame
 
-    def _create_config_widgets(self, context: FeatureContext, parent: ttk.Frame) -> None:
-        parent.columnconfigure(0, weight=1)
+    def _create_config_widgets(self, context: FeatureContext, parent: QWidget) -> None:
+        page = QVBoxLayout(parent)
+        page.setContentsMargins(SPACE_MD, SPACE_MD, SPACE_MD, SPACE_MD)
 
-        wrapper = ttk.LabelFrame(parent, text="VPS Connection", padding=10)
-        wrapper.grid(row=0, column=0, sticky="ew", padx=10, pady=10)
-        wrapper.columnconfigure(1, weight=1)
+        wrapper = QGroupBox("VPS Connection")
+        grid = QGridLayout(wrapper)
+        grid.setHorizontalSpacing(SPACE_SM)
+        grid.setVerticalSpacing(SPACE_XS)
+        grid.setColumnStretch(1, 1)
 
         for row, (key, label) in enumerate(self._CONFIG_FIELDS):
-            ttk.Label(wrapper, text=label).grid(row=row, column=0, sticky="w", pady=3)
-            ttk.Entry(wrapper, textvariable=self.config_vars[key]).grid(
-                row=row, column=1, sticky="ew", padx=(8, 8), pady=3
-            )
+            grid.addWidget(QLabel(label), row, 0)
+            grid.addWidget(bind_line_edit(self.config_vars[key], QLineEdit()), row, 1)
 
-        ttk.Button(
-            wrapper,
-            text="Apply",
-            style="Accent.TButton",
-            command=self._apply_vps_config,
-        ).grid(row=len(self._CONFIG_FIELDS), column=0, columnspan=3, sticky="ew", pady=(8, 0))
-        ttk.Label(wrapper, textvariable=self.config_status_var, style="Dim.TLabel").grid(
-            row=len(self._CONFIG_FIELDS) + 1, column=0, columnspan=3, sticky="w", pady=(6, 0)
+        grid.addWidget(
+            accent_button("Apply", on_click=self._apply_vps_config),
+            len(self._CONFIG_FIELDS), 0, 1, 3,
         )
+        grid.addWidget(
+            bind_label(self.config_status_var, dim_label("")),
+            len(self._CONFIG_FIELDS) + 1, 0, 1, 3,
+        )
+        page.addWidget(wrapper)
+        page.addStretch(1)
 
     def _apply_vps_config(self) -> None:
         values = {key: var.get().strip() for key, var in self.config_vars.items()}
         if not values["RADIO_VPS_HOST"]:
-            messagebox.showwarning("Radio", "VPS host is required.")
+            QMessageBox.warning(self.root, "Radio", "VPS host is required.")
             return
         if not values["RADIO_VPS_USERNAME"]:
-            messagebox.showwarning("Radio", "VPS username is required.")
+            QMessageBox.warning(self.root, "Radio", "VPS username is required.")
             return
         try:
             port = int(values["RADIO_VPS_PORT"] or 22)
         except ValueError:
-            messagebox.showwarning("Radio", "SSH port must be a number.")
+            QMessageBox.warning(self.root, "Radio", "SSH port must be a number.")
             return
         values["RADIO_VPS_PORT"] = port
         values["RADIO_VPS_REMOTE_DIR"] = values["RADIO_VPS_REMOTE_DIR"] or "radio_music"
@@ -94,65 +110,56 @@ class RadioFeature(ConfigSubtabFeature):
             self.config_vars[key].set(str(value))
         self.config_status_var.set("VPS connection saved.")
 
-    def _create_widgets(self, parent: ttk.Frame) -> None:
-        parent.columnconfigure(0, weight=1)
-        parent.rowconfigure(2, weight=1)
+    def _create_widgets(self, parent: QWidget) -> None:
+        page = QVBoxLayout(parent)
+        page.setContentsMargins(SPACE_MD, SPACE_MD, SPACE_MD, SPACE_SM)
+        page.setSpacing(SPACE_SM)
 
-        form = ttk.LabelFrame(parent, text="Source", padding=10)
-        form.grid(row=0, column=0, sticky="ew", padx=10, pady=(10, 6))
-        form.columnconfigure(1, weight=1)
+        form = QGroupBox("Source")
+        grid = QGridLayout(form)
+        grid.setHorizontalSpacing(SPACE_SM)
+        grid.setVerticalSpacing(SPACE_XS)
+        grid.setColumnStretch(1, 1)
 
         for row, (key, label) in enumerate(self._FIELDS):
-            ttk.Label(form, text=label).grid(row=row, column=0, sticky="w", pady=3)
-            ttk.Entry(form, textvariable=self.vars[key]).grid(
-                row=row, column=1, sticky="ew", padx=(8, 8), pady=3
-            )
-        ttk.Button(form, text="Choose Folder", command=self._choose_local_dir).grid(
-            row=0, column=2, sticky="e"
+            grid.addWidget(QLabel(label), row, 0)
+            grid.addWidget(bind_line_edit(self.vars[key], QLineEdit()), row, 1)
+        choose_btn = QPushButton("Choose Folder")
+        choose_btn.clicked.connect(lambda _checked=False: self._choose_local_dir())
+        grid.addWidget(choose_btn, 0, 2)
+        grid.addWidget(
+            dim_label("VPS connection is configured in Configuration > Radio."),
+            len(self._FIELDS), 0, 1, 3,
         )
-        ttk.Label(
-            form,
-            text="VPS connection is configured in Configuration > Radio.",
-            style="Dim.TLabel",
-        ).grid(row=len(self._FIELDS), column=0, columnspan=3, sticky="w", pady=(6, 0))
+        page.addWidget(form)
 
-        actions = ttk.Frame(parent)
-        actions.grid(row=1, column=0, sticky="ew", padx=10, pady=(0, 6))
-
-        push_btn = ttk.Button(
-            actions,
-            text="Push matching tracks to VPS",
-            style="Accent.TButton",
-            command=lambda: self._start_sync(dry_run=False),
+        actions = QHBoxLayout()
+        actions.setSpacing(SPACE_SM)
+        push_btn = accent_button(
+            "Push matching tracks to VPS", on_click=lambda: self._start_sync(dry_run=False)
         )
-        push_btn.pack(side=tk.LEFT)
-        dry_btn = ttk.Button(
-            actions,
-            text="Dry run (list only)",
-            command=lambda: self._start_sync(dry_run=True),
-        )
-        dry_btn.pack(side=tk.LEFT, padx=(8, 0))
-        ttk.Checkbutton(
-            actions,
-            text="Update metadata & covers of files already on VPS",
-            variable=self.sync_metadata_var,
-        ).pack(side=tk.LEFT, padx=(16, 0))
+        actions.addWidget(push_btn)
+        dry_btn = QPushButton("Dry run (list only)")
+        dry_btn.clicked.connect(lambda _checked=False: self._start_sync(dry_run=True))
+        actions.addWidget(dry_btn)
+        actions.addSpacing(SPACE_SM)
+        self.sync_metadata_check = QCheckBox("Update metadata && covers of files already on VPS")
+        self.sync_metadata_check.setChecked(True)
+        actions.addWidget(self.sync_metadata_check)
+        actions.addStretch(1)
+        page.addLayout(actions)
         self._buttons = [push_btn, dry_btn]
 
-        log_frame = ttk.LabelFrame(parent, text="Log", padding=8)
-        log_frame.grid(row=2, column=0, sticky="nsew", padx=10, pady=(0, 6))
-        log_frame.columnconfigure(0, weight=1)
-        log_frame.rowconfigure(0, weight=1)
+        log_frame = QGroupBox("Log")
+        log_layout = QVBoxLayout(log_frame)
+        self.log = LogView(height=20)
+        log_layout.addWidget(self.log)
+        page.addWidget(log_frame, 1)
 
-        self.log = LogView(log_frame, height=20)
-        self.log.grid(row=0, column=0, sticky="nsew")
-
-        ttk.Label(parent, textvariable=self.status_var, style="Dim.TLabel").grid(
-            row=3, column=0, sticky="w", padx=10, pady=(0, 8)
-        )
+        page.addWidget(bind_label(self.status_var, dim_label("")))
 
     def _choose_local_dir(self) -> None:
-        selected = filedialog.askdirectory(initialdir=self.vars["RADIO_LOCAL_DIR"].get() or None)
+        selected = ask_directory(self.root, initial_dir=self.vars["RADIO_LOCAL_DIR"].get())
         if selected:
             self.vars["RADIO_LOCAL_DIR"].set(selected)
 
@@ -164,31 +171,33 @@ class RadioFeature(ConfigSubtabFeature):
 
     def _report(self, message: str) -> None:
         """Thread-safe progress callback."""
-        self.root.after(0, lambda: self._append_log(message))
+        call_in_ui(self._append_log, message)
 
     def _set_running(self, running: bool) -> None:
         for button in self._buttons:
-            button.configure(state="disabled" if running else "normal")
+            button.setEnabled(not running)
 
     def _start_sync(self, dry_run: bool) -> None:
         values = {key: var.get().strip() for key, var in self.vars.items()}
         if not values["RADIO_LOCAL_DIR"]:
-            messagebox.showwarning("Radio", "Local music folder is required.")
+            QMessageBox.warning(self.root, "Radio", "Local music folder is required.")
             return
         if not settings.RADIO_VPS_HOST or not settings.RADIO_VPS_USERNAME:
-            messagebox.showwarning(
-                "Radio", "VPS host and username are not configured (Configuration > Radio, then Apply)."
+            QMessageBox.warning(
+                self.root,
+                "Radio", "VPS host and username are not configured (Configuration > Radio, then Apply).",
             )
             return
-        password = simpledialog.askstring(
+        password, accepted = QInputDialog.getText(
+            self.root,
             "VPS password",
             f"Password for {settings.RADIO_VPS_USERNAME}@{settings.RADIO_VPS_HOST}:",
-            show="*",
+            QLineEdit.EchoMode.Password,
         )
-        if password is None:
+        if not accepted:
             return
         if not password:
-            messagebox.showwarning("Radio", "VPS password is required.")
+            QMessageBox.warning(self.root, "Radio", "VPS password is required.")
             return
         target = target_from_settings(password)
 
@@ -204,7 +213,7 @@ class RadioFeature(ConfigSubtabFeature):
                 target,
                 values["RADIO_GENRE_REGEX"] or "33",
                 dry_run,
-                self.sync_metadata_var.get(),
+                self.sync_metadata_check.isChecked(),
             ),
             daemon=True,
         ).start()
@@ -221,9 +230,9 @@ class RadioFeature(ConfigSubtabFeature):
                 progress=self._report,
                 sync_metadata=sync_metadata,
             )
-            self.root.after(0, lambda: self._on_sync_done(result, dry_run))
+            call_in_ui(self._on_sync_done, result, dry_run)
         except Exception as exc:
-            self.root.after(0, lambda error=str(exc): self._on_sync_failed(error))
+            call_in_ui(self._on_sync_failed, str(exc))
 
     def _on_sync_done(self, result: SyncResult, dry_run: bool) -> None:
         self._set_running(False)
@@ -248,4 +257,4 @@ class RadioFeature(ConfigSubtabFeature):
     def _on_sync_failed(self, error: str) -> None:
         self._set_running(False)
         self._append_log(f"ERROR: {error}")
-        messagebox.showerror("Radio", error)
+        QMessageBox.critical(self.root, "Radio", error)

@@ -8,15 +8,30 @@ import os
 import re
 import shutil
 import threading
-import tkinter as tk
 from dataclasses import dataclass
 from pathlib import Path
-from tkinter import filedialog, messagebox, ttk
 from typing import Optional
 from uuid import uuid4
 
 import numpy as np
 from pydub import AudioSegment
+from PyQt6.QtCore import QEvent, QObject, Qt
+from PyQt6.QtWidgets import (
+    QAbstractItemView,
+    QGridLayout,
+    QGroupBox,
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QListWidget,
+    QMessageBox,
+    QPushButton,
+    QSlider,
+    QSplitter,
+    QTabWidget,
+    QVBoxLayout,
+    QWidget,
+)
 
 from src.core.samples_magnifier.audio import (
     normalize_audio_peak,
@@ -28,14 +43,42 @@ from src.core.to_33rpm.audio_enhancer.chain import apply_enhancer_chain
 from src.core.to_33rpm.io_audio import read_audio, write_audio
 from src.core.to_33rpm.processing import ProcessConfig, emulate_45_played_at_33
 from src.data import RekordboxDAO, Track
-from tk_ui_kit.tab_system import ConfigSubtabFeature, FeatureContext
-from tk_ui_kit.widgets import ThemedListbox, TracksList
+from qt_ui_kit import SortableTable, TracksList, accent_button, call_in_ui, call_later, dim_label
+from qt_ui_kit.tab_system import ConfigSubtabFeature, FeatureContext
+from qt_ui_kit.theme import SPACE_MD, SPACE_SM, SPACE_XS
+from src.gui.widgets import BoundValue, ask_directory, ask_open_filenames, bind_label, bind_line_edit
 from src.services.audio_metadata_service import copy_mp3_metadata, write_audio_metadata
 from src.user_config import persist_setting, settings
 
 OUTPUT_SUFFIX = ".mp3"
 PENDING_33RPM_FILE = Path.cwd() / ".to33rpm_pending_cleanup.json"
 logger = logging.getLogger(__name__)
+
+# The seek slider works in milliseconds (QSlider only takes integers).
+_SEEK_STEPS_PER_SECOND = 1000
+
+
+class _CloseWatcher(QObject):
+    """Calls `on_close` when the main window receives its close event
+    (Qt counterpart of Tk's WM_DELETE_WINDOW protocol handler)."""
+
+    def __init__(self, on_close, parent: QObject) -> None:
+        super().__init__(parent)
+        self._on_close = on_close
+
+    def eventFilter(self, obj: QObject, event: QEvent) -> bool:  # noqa: N802 (Qt API)
+        if event.type() == QEvent.Type.Close:
+            try:
+                self._on_close()
+            except Exception:
+                logger.exception("Close handler failed")
+        return False
+
+
+def _button(text: str, command) -> QPushButton:
+    button = QPushButton(text)
+    button.clicked.connect(lambda _checked=False: command())
+    return button
 
 
 @dataclass
@@ -68,34 +111,34 @@ class To33RpmFeature(ConfigSubtabFeature):
     config_tab_title = "To 33RPM"
 
     def __init__(self):
-        self.root: tk.Tk | None = None
+        self.root: QWidget | None = None
         self.controller = None
 
         configured_output_dir = (settings.TO_33RPM_OUTPUT_DIR or "").strip()
         if not configured_output_dir:
             configured_output_dir = str(Path.cwd() / "to_33rpm_outputs")
-        self.output_dir_var = tk.StringVar(value=configured_output_dir)
-        self.status_var = tk.StringVar(
-            value="Select tracks, transform to 33 RPM, preview, then import to Rekordbox."
+        self.output_dir_var = BoundValue(configured_output_dir)
+        self.status_var = BoundValue(
+            "Select tracks, transform to 33 RPM, preview, then import to Rekordbox."
         )
 
         self.tracks_list: TracksList | None = None
-        self.preview_tree: ttk.Treeview | None = None
+        self.preview_tree: SortableTable | None = None
         self.magnifier_tracks_list: TracksList | None = None
-        self.magnifier_files_list: ThemedListbox | None = None
-        self.magnifier_tree: ttk.Treeview | None = None
+        self.magnifier_files_list: QListWidget | None = None
+        self.magnifier_tree: SortableTable | None = None
         self.magnifier_files: list[Path] = []
         self._magnified_tracks: list[MagnifiedTrack] = []
 
-        self.transform_btn: ttk.Button | None = None
-        self.preview_btn: ttk.Button | None = None
-        self.stop_preview_btn: ttk.Button | None = None
-        self.import_btn: ttk.Button | None = None
-        self.magnify_btn: ttk.Button | None = None
-        self.magnifier_import_btn: ttk.Button | None = None
+        self.transform_btn: QPushButton | None = None
+        self.preview_btn: QPushButton | None = None
+        self.stop_preview_btn: QPushButton | None = None
+        self.import_btn: QPushButton | None = None
+        self.magnify_btn: QPushButton | None = None
+        self.magnifier_import_btn: QPushButton | None = None
         self.magnifier_busy = False
-        self.player_seek_scale: ttk.Scale | None = None
-        self.player_time_var = tk.StringVar(value="00:00 / 00:00")
+        self.player_seek_scale: QSlider | None = None
+        self.player_time_var = BoundValue("00:00 / 00:00")
 
         self._is_busy = False
         self._transformed_tracks: list[TransformedTrack] = []
@@ -103,7 +146,7 @@ class To33RpmFeature(ConfigSubtabFeature):
         self._generated_output_paths: set[str] = set()
         self._imported_output_paths: set[str] = set()
         self._shutdown_hook_registered = False
-        self._player_after_id: str | None = None
+        self._player_after_id = None  # QTimer of the running preview clock
         self._is_dragging_seek = False
         self._player_duration_seconds = 0.0
         self._player_current_file = ""
@@ -117,24 +160,24 @@ class To33RpmFeature(ConfigSubtabFeature):
         self._player_state_lock = threading.Lock()
         self._init_preview_player_backend()
 
-    def build_main_tab(self, context: FeatureContext) -> Optional[ttk.Frame]:
+    def build_main_tab(self, context: FeatureContext) -> Optional[QWidget]:
         self.root = context.root
         self.controller = context.controller
 
         self._register_shutdown_hook()
         self._cleanup_stale_unimported_outputs()
 
-        main_frame = ttk.Frame(context.notebook)
-        context.notebook.add(main_frame, text="To 33RPM")
+        main_frame = QWidget()
+        context.notebook.addTab(main_frame, "To 33RPM")
 
-        main_frame.columnconfigure(0, weight=1)
-        main_frame.rowconfigure(0, weight=1)
-        subtabs = ttk.Notebook(main_frame)
-        subtabs.grid(row=0, column=0, sticky="nsew")
-        collection_files_tab = ttk.Frame(subtabs)
-        magnifier_tab = ttk.Frame(subtabs)
-        subtabs.add(collection_files_tab, text="Collection files")
-        subtabs.add(magnifier_tab, text="Magnify ripped 33 rpm")
+        main_layout = QVBoxLayout(main_frame)
+        main_layout.setContentsMargins(0, 0, 0, 0)
+        subtabs = QTabWidget()
+        main_layout.addWidget(subtabs)
+        collection_files_tab = QWidget()
+        magnifier_tab = QWidget()
+        subtabs.addTab(collection_files_tab, "Collection files")
+        subtabs.addTab(magnifier_tab, "Magnify ripped 33 rpm")
 
         self._create_widgets(collection_files_tab)
         self._create_magnifier_widgets(magnifier_tab)
@@ -146,71 +189,60 @@ class To33RpmFeature(ConfigSubtabFeature):
 
         return main_frame
 
-    def _create_config_widgets(self, context: FeatureContext, parent: ttk.Frame) -> None:
-        parent.columnconfigure(0, weight=1)
+    def _create_config_widgets(self, context: FeatureContext, parent: QWidget) -> None:
+        page = QVBoxLayout(parent)
+        page.setContentsMargins(SPACE_MD, SPACE_MD, SPACE_MD, SPACE_MD)
 
-        wrapper = ttk.LabelFrame(parent, text="To 33RPM Output", padding=10)
-        wrapper.grid(row=0, column=0, sticky="ew", padx=10, pady=10)
-        wrapper.columnconfigure(1, weight=1)
+        wrapper = QGroupBox("To 33RPM Output")
+        grid = QGridLayout(wrapper)
+        grid.setHorizontalSpacing(SPACE_SM)
+        grid.setVerticalSpacing(SPACE_SM)
+        grid.setColumnStretch(1, 1)
 
-        ttk.Label(wrapper, text="Output folder:").grid(row=0, column=0, sticky="w")
-        ttk.Entry(wrapper, textvariable=self.output_dir_var).grid(
-            row=0, column=1, sticky="ew", padx=(8, 8)
+        grid.addWidget(QLabel("Output folder:"), 0, 0)
+        grid.addWidget(bind_line_edit(self.output_dir_var, QLineEdit()), 0, 1)
+        grid.addWidget(_button("Choose Folder", self._choose_output_dir), 0, 2)
+
+        grid.addWidget(
+            accent_button("Apply", on_click=self._apply_output_dir_config), 1, 0, 1, 3
         )
-        ttk.Button(wrapper, text="Choose Folder", command=self._choose_output_dir).grid(
-            row=0, column=2, sticky="e"
+        page.addWidget(wrapper)
+        page.addStretch(1)
+
+    def _create_widgets(self, parent: QWidget) -> None:
+        page = QVBoxLayout(parent)
+        page.setContentsMargins(SPACE_MD, SPACE_MD, SPACE_MD, SPACE_MD)
+        page.setSpacing(SPACE_SM)
+
+        controls = QGroupBox("Processing")
+        controls_layout = QVBoxLayout(controls)
+        controls_layout.setSpacing(SPACE_SM)
+        controls_layout.addWidget(
+            dim_label("Output folder is configured in Configuration > To 33RPM.")
         )
-
-        ttk.Button(
-            wrapper,
-            text="Apply",
-            style="Accent.TButton",
-            command=self._apply_output_dir_config,
-        ).grid(row=1, column=0, columnspan=3, sticky="ew", pady=(8, 0))
-
-    def _create_widgets(self, parent: ttk.Frame) -> None:
-        parent.columnconfigure(0, weight=1)
-        parent.rowconfigure(2, weight=1)
-
-        controls = ttk.LabelFrame(parent, text="Processing", padding=10)
-        controls.grid(row=0, column=0, sticky="ew", padx=10, pady=(10, 6))
-
-        ttk.Label(
-            controls,
-            text="Output folder is configured in Configuration > To 33RPM.",
-            style="Dim.TLabel",
-        ).grid(row=0, column=0, sticky="w", pady=(0, 6))
-
-        self.transform_btn = ttk.Button(
-            controls,
-            text="Transform Selected to 33 RPM",
-            style="Accent.TButton",
-            command=self.transform_selected_tracks,
+        self.transform_btn = accent_button(
+            "Transform Selected to 33 RPM", on_click=self.transform_selected_tracks
         )
-        self.transform_btn.grid(row=1, column=0, sticky="ew")
+        transform_row = QHBoxLayout()
+        transform_row.addWidget(self.transform_btn)
+        transform_row.addStretch(1)
+        controls_layout.addLayout(transform_row)
+        page.addWidget(controls)
 
-        ttk.Label(
-            parent,
-            text=(
+        page.addWidget(
+            dim_label(
                 "Step 1: Select tracks from your Rekordbox collection. "
                 "Step 2: Transform them. Step 3: Preview transformed tracks. "
                 "Step 4: Import selected transformed tracks."
-            ),
-            style="Dim.TLabel",
-            anchor="w",
-        ).grid(row=1, column=0, sticky="ew", padx=10, pady=(0, 6))
-
-        body = ttk.Panedwindow(parent, orient=tk.VERTICAL)
-        body.grid(row=2, column=0, sticky="nsew", padx=10, pady=(0, 6))
-
-        source_frame = ttk.LabelFrame(
-            body, text="Rekordbox Collection (multiselect)", padding=8
+            )
         )
-        source_frame.columnconfigure(0, weight=1)
-        source_frame.rowconfigure(0, weight=1)
 
+        body = QSplitter(Qt.Orientation.Vertical)
+        body.setChildrenCollapsible(False)
+
+        source_frame = QGroupBox("Rekordbox Collection (multiselect)")
+        source_layout = QVBoxLayout(source_frame)
         self.tracks_list = TracksList(
-            source_frame,
             columns=[
                 ("name", 300),
                 ("artist", 210),
@@ -222,120 +254,69 @@ class To33RpmFeature(ConfigSubtabFeature):
             multiselect=True,
             on_select=self._on_source_track_selected,
         )
-        self.tracks_list.grid(row=0, column=0, sticky="nsew")
+        source_layout.addWidget(self.tracks_list)
 
-        transformed_frame = ttk.LabelFrame(
-            body,
-            text="Transformed Tracks Preview / Import (multiselect)",
-            padding=8,
-        )
-        transformed_frame.columnconfigure(0, weight=1)
-        transformed_frame.rowconfigure(0, weight=1)
+        transformed_frame = QGroupBox("Transformed Tracks Preview / Import (multiselect)")
+        transformed_layout = QVBoxLayout(transformed_frame)
+        transformed_layout.setSpacing(SPACE_SM)
 
-        self.preview_tree = ttk.Treeview(
-            transformed_frame,
-            columns=(
-                "title",
-                "artist",
-                "album",
-                "genre",
-                "path",
-                "status",
-                "rekordbox_id",
-            ),
-            show="headings",
+        self.preview_tree = SortableTable(
+            columns=[
+                ("Transformed Title", 260),
+                ("Artist", 180),
+                ("Album", 160),
+                ("Genre", 90),
+                ("Output File", 350),
+                ("Status", 120),
+                ("Imported Track ID", 120),
+            ],
             selectmode="extended",
             height=14,
         )
-        self.preview_tree.heading("title", text="Transformed Title")
-        self.preview_tree.heading("artist", text="Artist")
-        self.preview_tree.heading("album", text="Album")
-        self.preview_tree.heading("genre", text="Genre")
-        self.preview_tree.heading("path", text="Output File")
-        self.preview_tree.heading("status", text="Status")
-        self.preview_tree.heading("rekordbox_id", text="Imported Track ID")
+        transformed_layout.addWidget(self.preview_tree, 1)
 
-        self.preview_tree.column("title", width=260, anchor="w")
-        self.preview_tree.column("artist", width=180, anchor="w")
-        self.preview_tree.column("album", width=160, anchor="w")
-        self.preview_tree.column("genre", width=90, anchor="center")
-        self.preview_tree.column("path", width=350, anchor="w")
-        self.preview_tree.column("status", width=120, anchor="center")
-        self.preview_tree.column("rekordbox_id", width=120, anchor="center")
-        self.preview_tree.grid(row=0, column=0, sticky="nsew")
-
-        actions = ttk.Frame(transformed_frame)
-        actions.grid(row=1, column=0, sticky="ew", pady=(8, 0))
-
-        self.preview_btn = ttk.Button(
-            actions,
-            text="Play Selected",
-            command=self.play_selected_preview,
+        actions = QHBoxLayout()
+        actions.setSpacing(SPACE_SM)
+        self.preview_btn = _button("Play Selected", self.play_selected_preview)
+        actions.addWidget(self.preview_btn)
+        self.stop_preview_btn = _button("Stop", self.stop_preview)
+        actions.addWidget(self.stop_preview_btn)
+        actions.addStretch(1)
+        self.import_btn = accent_button(
+            "Import Selected to Rekordbox", on_click=self.import_selected_to_rekordbox
         )
-        self.preview_btn.pack(side=tk.LEFT)
+        actions.addWidget(self.import_btn)
+        transformed_layout.addLayout(actions)
 
-        self.stop_preview_btn = ttk.Button(
-            actions,
-            text="Stop",
-            command=self.stop_preview,
-        )
-        self.stop_preview_btn.pack(side=tk.LEFT, padx=(8, 0))
+        self.player_seek_scale = QSlider(Qt.Orientation.Horizontal)
+        self.player_seek_scale.setRange(0, 100 * _SEEK_STEPS_PER_SECOND)
+        self.player_seek_scale.sliderPressed.connect(self._on_seek_press)
+        self.player_seek_scale.sliderReleased.connect(self._on_seek_release)
+        transformed_layout.addWidget(self.player_seek_scale)
 
-        self.player_seek_scale = ttk.Scale(
-            transformed_frame,
-            from_=0,
-            to=100,
-            orient=tk.HORIZONTAL,
-        )
-        self.player_seek_scale.grid(row=2, column=0, sticky="ew", pady=(8, 0))
-        self.player_seek_scale.bind("<ButtonPress-1>", self._on_seek_press)
-        self.player_seek_scale.bind("<ButtonRelease-1>", self._on_seek_release)
+        time_label = bind_label(self.player_time_var, dim_label(""))
+        time_label.setAlignment(Qt.AlignmentFlag.AlignRight)
+        transformed_layout.addWidget(time_label)
 
-        ttk.Label(
-            transformed_frame,
-            textvariable=self.player_time_var,
-            style="Dim.TLabel",
-            anchor="e",
-        ).grid(row=3, column=0, sticky="e", pady=(4, 0))
+        body.addWidget(source_frame)
+        body.addWidget(transformed_frame)
+        body.setStretchFactor(0, 3)
+        body.setStretchFactor(1, 2)
+        page.addWidget(body, 1)
 
-        self.import_btn = ttk.Button(
-            actions,
-            text="Import Selected to Rekordbox",
-            style="Accent.TButton",
-            command=self.import_selected_to_rekordbox,
-        )
-        self.import_btn.pack(side=tk.RIGHT)
+        page.addWidget(bind_label(self.status_var, dim_label("")))
 
-        body.add(source_frame, weight=3)
-        body.add(transformed_frame, weight=2)
+    def _create_magnifier_widgets(self, parent: QWidget) -> None:
+        page = QVBoxLayout(parent)
+        page.setContentsMargins(SPACE_MD, SPACE_MD, SPACE_MD, SPACE_MD)
+        page.setSpacing(SPACE_SM)
 
-        ttk.Label(
-            parent, textvariable=self.status_var, style="Dim.TLabel", anchor="w"
-        ).grid(
-            row=3,
-            column=0,
-            sticky="ew",
-            padx=10,
-            pady=(0, 10),
-        )
+        sources = QSplitter(Qt.Orientation.Horizontal)
+        sources.setChildrenCollapsible(False)
 
-    def _create_magnifier_widgets(self, parent: ttk.Frame) -> None:
-        parent.columnconfigure(0, weight=1)
-        parent.rowconfigure(0, weight=1)
-        parent.rowconfigure(2, weight=2)
-
-        sources = ttk.Panedwindow(parent, orient=tk.HORIZONTAL)
-        sources.grid(row=0, column=0, sticky="nsew", padx=10, pady=10)
-
-        collection_frame = ttk.LabelFrame(
-            sources,
-            text="Rekordbox collection (genre/category matching 33)",
-            padding=8,
-        )
-        collection_frame.columnconfigure(0, weight=1)
-        collection_frame.rowconfigure(0, weight=1)
+        collection_frame = QGroupBox("Rekordbox collection (genre/category matching 33)")
+        collection_layout = QVBoxLayout(collection_frame)
         self.magnifier_tracks_list = TracksList(
-            collection_frame,
             columns=[
                 ("name", 230),
                 ("artist", 170),
@@ -346,97 +327,67 @@ class To33RpmFeature(ConfigSubtabFeature):
             multiselect=True,
             tree_height=8,
         )
-        self.magnifier_tracks_list.grid(row=0, column=0, sticky="nsew")
-        sources.add(collection_frame, weight=3)
+        collection_layout.addWidget(self.magnifier_tracks_list)
+        sources.addWidget(collection_frame)
 
-        local_frame = ttk.LabelFrame(sources, text="Local audio files", padding=8)
-        local_frame.columnconfigure(0, weight=1)
-        local_frame.rowconfigure(1, weight=1)
-        file_actions = ttk.Frame(local_frame)
-        file_actions.grid(row=0, column=0, sticky="ew", pady=(0, 6))
-        ttk.Button(
-            file_actions,
-            text="Choose Files",
-            command=self._choose_magnifier_files,
-        ).pack(side=tk.LEFT)
-        ttk.Button(
-            file_actions,
-            text="Remove Selected",
-            command=self._remove_magnifier_files,
-        ).pack(side=tk.LEFT, padx=(6, 0))
-        self.magnifier_files_list = ThemedListbox(
-            local_frame,
-            selectmode=tk.EXTENDED,
-            height=8,
-            exportselection=False,
+        local_frame = QGroupBox("Local audio files")
+        local_layout = QVBoxLayout(local_frame)
+        local_layout.setSpacing(SPACE_SM)
+        file_actions = QHBoxLayout()
+        file_actions.setSpacing(SPACE_XS)
+        file_actions.addWidget(_button("Choose Files", self._choose_magnifier_files))
+        file_actions.addWidget(_button("Remove Selected", self._remove_magnifier_files))
+        file_actions.addStretch(1)
+        local_layout.addLayout(file_actions)
+        self.magnifier_files_list = QListWidget()
+        self.magnifier_files_list.setSelectionMode(
+            QAbstractItemView.SelectionMode.ExtendedSelection
         )
-        self.magnifier_files_list.grid(row=1, column=0, sticky="nsew")
-        sources.add(local_frame, weight=2)
+        local_layout.addWidget(self.magnifier_files_list, 1)
+        sources.addWidget(local_frame)
+        sources.setStretchFactor(0, 3)
+        sources.setStretchFactor(1, 2)
+        page.addWidget(sources, 1)
 
-        select_actions = ttk.Frame(parent)
-        select_actions.grid(row=1, column=0, sticky="ew", padx=10, pady=(0, 8))
-        self.magnify_btn = ttk.Button(
-            select_actions,
-            text="Magnify Selected",
-            style="Accent.TButton",
-            command=self.magnify_selected,
-        )
-        self.magnify_btn.pack(side=tk.LEFT)
-        ttk.Label(
-            select_actions,
-            text="Select collection tracks and/or local files above.",
-            style="Dim.TLabel",
-        ).pack(side=tk.LEFT, padx=(10, 0))
+        select_actions = QHBoxLayout()
+        select_actions.setSpacing(SPACE_MD)
+        self.magnify_btn = accent_button("Magnify Selected", on_click=self.magnify_selected)
+        select_actions.addWidget(self.magnify_btn)
+        select_actions.addWidget(dim_label("Select collection tracks and/or local files above."))
+        select_actions.addStretch(1)
+        page.addLayout(select_actions)
 
-        results_frame = ttk.LabelFrame(
-            parent, text="Preview and select magnified tracks to import", padding=8
-        )
-        results_frame.grid(row=2, column=0, sticky="nsew", padx=10, pady=(0, 6))
-        results_frame.columnconfigure(0, weight=1)
-        results_frame.rowconfigure(0, weight=1)
-        self.magnifier_tree = ttk.Treeview(
-            results_frame,
-            columns=("title", "artist", "source", "output", "status"),
-            show="headings",
+        results_frame = QGroupBox("Preview and select magnified tracks to import")
+        results_layout = QVBoxLayout(results_frame)
+        results_layout.setSpacing(SPACE_SM)
+        self.magnifier_tree = SortableTable(
+            columns=[
+                ("Track", 220),
+                ("Artist", 160),
+                ("Source File", 300),
+                ("Magnified File", 300),
+                ("Status", 130),
+            ],
             selectmode="extended",
             height=7,
         )
-        for column, label, width in (
-            ("title", "Track", 220),
-            ("artist", "Artist", 160),
-            ("source", "Source File", 300),
-            ("output", "Magnified File", 300),
-            ("status", "Status", 130),
-        ):
-            self.magnifier_tree.heading(column, text=label)
-            self.magnifier_tree.column(column, width=width, anchor="w")
-        self.magnifier_tree.grid(row=0, column=0, sticky="nsew")
+        results_layout.addWidget(self.magnifier_tree, 1)
 
-        actions = ttk.Frame(results_frame)
-        actions.grid(row=1, column=0, sticky="ew", pady=(8, 0))
-        ttk.Button(
-            actions,
-            text="Play Selected",
-            command=self.play_selected_magnified,
-        ).pack(side=tk.LEFT, padx=(8, 0))
-        ttk.Button(
-            actions,
-            text="Stop",
-            command=self.stop_preview,
-        ).pack(side=tk.LEFT, padx=(8, 0))
-        self.magnifier_import_btn = ttk.Button(
-            actions,
-            text="Import to Rekordbox",
-            command=self.import_selected_magnified,
-        )
-        self.magnifier_import_btn.pack(side=tk.RIGHT)
+        actions = QHBoxLayout()
+        actions.setSpacing(SPACE_SM)
+        actions.addWidget(_button("Play Selected", self.play_selected_magnified))
+        actions.addWidget(_button("Stop", self.stop_preview))
+        actions.addStretch(1)
+        self.magnifier_import_btn = _button("Import to Rekordbox", self.import_selected_magnified)
+        actions.addWidget(self.magnifier_import_btn)
+        results_layout.addLayout(actions)
+        page.addWidget(results_frame, 2)
 
-        ttk.Label(
-            parent, textvariable=self.status_var, style="Dim.TLabel", anchor="w"
-        ).grid(row=3, column=0, sticky="ew", padx=10, pady=(0, 10))
+        page.addWidget(bind_label(self.status_var, dim_label("")))
 
     def _choose_magnifier_files(self) -> None:
-        selected = filedialog.askopenfilenames(
+        selected = ask_open_filenames(
+            self.root,
             title="Select audio files to magnify",
             filetypes=[
                 ("Audio", "*.mp3 *.wav *.flac *.ogg *.m4a *.aac"),
@@ -448,14 +399,17 @@ class To33RpmFeature(ConfigSubtabFeature):
             if path not in self.magnifier_files:
                 self.magnifier_files.append(path)
                 if self.magnifier_files_list is not None:
-                    self.magnifier_files_list.insert(tk.END, str(path))
+                    self.magnifier_files_list.addItem(str(path))
 
     def _remove_magnifier_files(self) -> None:
         if self.magnifier_files_list is None:
             return
-        selected = list(self.magnifier_files_list.curselection())
+        selected = sorted(
+            self.magnifier_files_list.row(item)
+            for item in self.magnifier_files_list.selectedItems()
+        )
         for index in reversed(selected):
-            self.magnifier_files_list.delete(index)
+            self.magnifier_files_list.takeItem(index)
             del self.magnifier_files[index]
 
     @staticmethod
@@ -469,8 +423,8 @@ class To33RpmFeature(ConfigSubtabFeature):
         return formats.get(source_path.suffix.lower(), source_path.suffix.lstrip("."))
 
     def _choose_output_dir(self) -> None:
-        selected = filedialog.askdirectory(
-            title="Select output folder for 33 RPM files"
+        selected = ask_directory(
+            self.root, title="Select output folder for 33 RPM files"
         )
         if selected:
             cleaned = selected.strip()
@@ -571,12 +525,7 @@ class To33RpmFeature(ConfigSubtabFeature):
         if not errors:
             for index, (track, source_path) in enumerate(sources, start=1):
                 if self.root is not None:
-                    self.root.after(
-                        0,
-                        lambda i=index, n=len(sources), p=source_path: self.status_var.set(
-                            f"[{i}/{n}] Magnifying {p.name}..."
-                        ),
-                    )
+                    self.status_var.set(f"[{index}/{len(sources)}] Magnifying {source_path.name}...")
                 output_path: Path | None = None
                 try:
                     audio = read_audiosegment(str(source_path))
@@ -618,7 +567,7 @@ class To33RpmFeature(ConfigSubtabFeature):
                     errors.append(f"{source_path}: {exc}")
 
         if self.root is not None:
-            self.root.after(0, lambda: self._on_magnify_done(magnified, errors))
+            call_in_ui(self._on_magnify_done, magnified, errors)
 
     @staticmethod
     def _new_magnified_path(output_dir: Path, source_path: Path) -> Path:
@@ -644,35 +593,30 @@ class To33RpmFeature(ConfigSubtabFeature):
         if errors:
             details = "\n".join(errors[:10])
             suffix = "\n..." if len(errors) > 10 else ""
-            messagebox.showwarning(
+            QMessageBox.warning(
+                self.root,
                 "Some files could not be magnified",
                 f"{len(errors)} file(s) failed:\n{details}{suffix}",
-                parent=self.root,
             )
 
     def _set_magnifier_busy(self, busy: bool) -> None:
         self.magnifier_busy = busy
-        state = "disabled" if busy else "normal"
         if self.magnify_btn is not None:
-            self.magnify_btn.configure(state=state)
+            self.magnify_btn.setEnabled(not busy)
         if self.magnifier_import_btn is not None:
-            self.magnifier_import_btn.configure(state=state)
-        other_state = "disabled" if busy else "normal"
+            self.magnifier_import_btn.setEnabled(not busy)
         if self.transform_btn is not None:
-            self.transform_btn.configure(state=other_state)
+            self.transform_btn.setEnabled(not busy)
         if self.import_btn is not None:
-            self.import_btn.configure(state=other_state)
+            self.import_btn.setEnabled(not busy)
 
     def _render_magnified_rows(self) -> None:
         if self.magnifier_tree is None:
             return
-        for item_id in self.magnifier_tree.get_children():
-            self.magnifier_tree.delete(item_id)
+        self.magnifier_tree.clear()
         for index, item in enumerate(self._magnified_tracks):
             self.magnifier_tree.insert(
-                "",
-                "end",
-                iid=str(index),
+                item_id=str(index),
                 values=(
                     item.title,
                     item.artist,
@@ -686,7 +630,7 @@ class To33RpmFeature(ConfigSubtabFeature):
         if self.magnifier_tree is None:
             return []
         selected: list[MagnifiedTrack] = []
-        for item_id in self.magnifier_tree.selection():
+        for item_id in self.magnifier_tree.get_selection():
             try:
                 index = int(item_id)
             except ValueError:
@@ -715,12 +659,12 @@ class To33RpmFeature(ConfigSubtabFeature):
             return
 
         replacements = [item for item in selected if item.source_track is not None]
-        if replacements and not messagebox.askyesno(
+        if replacements and QMessageBox.question(
+            self.root,
             "Replace collection audio?",
             "The selected collection tracks will have their original audio files "
             "replaced in place. This cannot be undone. Continue?",
-            parent=self.root,
-        ):
+        ) != QMessageBox.StandardButton.Yes:
             return
 
         self._set_magnifier_busy(True)
@@ -737,12 +681,7 @@ class To33RpmFeature(ConfigSubtabFeature):
         errors: list[str] = []
         for index, item in enumerate(selected, start=1):
             if self.root is not None:
-                self.root.after(
-                    0,
-                    lambda i=index, n=len(selected), t=item.title: self.status_var.set(
-                        f"[{i}/{n}] Importing {t}..."
-                    ),
-                )
+                self.status_var.set(f"[{index}/{len(selected)}] Importing {item.title}...")
             try:
                 if item.source_track is None:
                     with RekordboxDAO() as dao:
@@ -772,11 +711,8 @@ class To33RpmFeature(ConfigSubtabFeature):
                 errors.append(f"{item.title}: {exc}")
 
         if self.root is not None:
-            self.root.after(
-                0,
-                lambda: self._on_magnified_import_done(
-                    imported_local, replaced_collection, errors
-                ),
+            call_in_ui(
+                self._on_magnified_import_done, imported_local, replaced_collection, errors
             )
 
     def _on_magnified_import_done(
@@ -793,17 +729,17 @@ class To33RpmFeature(ConfigSubtabFeature):
         if errors:
             details = "\n".join(errors[:10])
             suffix = "\n..." if len(errors) > 10 else ""
-            messagebox.showwarning(
+            QMessageBox.warning(
+                self.root,
                 "Some tracks could not be imported",
                 f"{len(errors)} track(s) failed:\n{details}{suffix}",
-                parent=self.root,
             )
         else:
-            messagebox.showinfo(
+            QMessageBox.information(
+                self.root,
                 "Import complete",
                 f"Added {imported_local} local file(s) and replaced "
                 f"{replaced_collection} collection file(s).",
-                parent=self.root,
             )
 
     @staticmethod
@@ -862,19 +798,17 @@ class To33RpmFeature(ConfigSubtabFeature):
         if status:
             self.status_var.set(status)
 
-        state = "disabled" if busy else "normal"
-        if self.transform_btn is not None:
-            self.transform_btn.configure(state=state)
-        if self.preview_btn is not None:
-            self.preview_btn.configure(state=state)
-        if self.import_btn is not None:
-            self.import_btn.configure(state=state)
-        if self.magnify_btn is not None:
-            self.magnify_btn.configure(state=state)
-        if self.magnifier_import_btn is not None:
-            self.magnifier_import_btn.configure(state=state)
+        for button in (
+            self.transform_btn,
+            self.preview_btn,
+            self.import_btn,
+            self.magnify_btn,
+            self.magnifier_import_btn,
+        ):
+            if button is not None:
+                button.setEnabled(not busy)
         if self.stop_preview_btn is not None:
-            self.stop_preview_btn.configure(state="normal")
+            self.stop_preview_btn.setEnabled(True)
 
     def transform_selected_tracks(self) -> None:
         if self._is_busy or self.magnifier_busy:
@@ -917,14 +851,7 @@ class To33RpmFeature(ConfigSubtabFeature):
                 continue
 
             if self.root is not None:
-                self.root.after(
-                    0,
-                    lambda i=index, n=len(
-                        tracks
-                    ), name=track.display_name: self.status_var.set(
-                        f"[{i}/{n}] Transforming {name}..."
-                    ),
-                )
+                self.status_var.set(f"[{index}/{len(tracks)}] Transforming {track.display_name}...")
 
             try:
                 input_path = Path(source_path)
@@ -981,7 +908,7 @@ class To33RpmFeature(ConfigSubtabFeature):
                 errors.append(f"{track.display_name}: {exc}")
 
         if self.root is not None:
-            self.root.after(0, lambda: self._on_transform_done(transformed, errors))
+            call_in_ui(self._on_transform_done, transformed, errors)
 
     @staticmethod
     def _apply_enhancer_chain(audio: np.ndarray, sample_rate: int) -> np.ndarray:
@@ -1022,24 +949,21 @@ class To33RpmFeature(ConfigSubtabFeature):
         if failed_count > 0:
             details = "\n".join(errors[:10])
             suffix = "\n..." if len(errors) > 10 else ""
-            messagebox.showwarning(
+            QMessageBox.warning(
+                self.root,
                 "Some tracks failed",
                 f"{failed_count} track(s) failed during transformation:\n{details}{suffix}",
-                parent=self.root,
             )
 
     def _render_transformed_rows(self) -> None:
         if self.preview_tree is None:
             return
 
-        for item_id in self.preview_tree.get_children():
-            self.preview_tree.delete(item_id)
+        self.preview_tree.clear()
 
         for idx, item in enumerate(self._transformed_tracks):
             self.preview_tree.insert(
-                "",
-                "end",
-                iid=str(idx),
+                item_id=str(idx),
                 values=(
                     item.title,
                     item.artist,
@@ -1056,7 +980,7 @@ class To33RpmFeature(ConfigSubtabFeature):
             return []
 
         selected: list[TransformedTrack] = []
-        for item_id in self.preview_tree.selection():
+        for item_id in self.preview_tree.get_selection():
             try:
                 index = int(item_id)
             except ValueError:
@@ -1137,14 +1061,7 @@ class To33RpmFeature(ConfigSubtabFeature):
 
         for index, item in enumerate(selected, start=1):
             if self.root is not None:
-                self.root.after(
-                    0,
-                    lambda i=index, n=len(
-                        selected
-                    ), title=item.title: self.status_var.set(
-                        f"[{i}/{n}] Importing {title}..."
-                    ),
-                )
+                self.status_var.set(f"[{index}/{len(selected)}] Importing {item.title}...")
 
             try:
                 metadata_warning_for_item = False
@@ -1179,7 +1096,7 @@ class To33RpmFeature(ConfigSubtabFeature):
                 failed.append(f"{item.title}: {exc}")
 
         if self.root is not None:
-            self.root.after(0, lambda: self._on_import_done(imported, failed, warnings))
+            call_in_ui(self._on_import_done, imported, failed, warnings)
 
     def _on_import_done(self, imported: int, failed: list[str], warnings: list[str]) -> None:
         self._render_transformed_rows()
@@ -1197,24 +1114,24 @@ class To33RpmFeature(ConfigSubtabFeature):
         if failed_count > 0:
             details = "\n".join(failed[:10])
             suffix = "\n..." if len(failed) > 10 else ""
-            messagebox.showwarning(
+            QMessageBox.warning(
+                self.root,
                 "Import partially failed",
                 f"{failed_count} import(s) failed:\n{details}{suffix}",
-                parent=self.root,
             )
         elif warning_count > 0:
             details = "\n".join(warnings[:10])
             suffix = "\n..." if len(warnings) > 10 else ""
-            messagebox.showwarning(
+            QMessageBox.warning(
+                self.root,
                 "Import completed with warnings",
                 f"All tracks were added to Rekordbox, but {warning_count} metadata update(s) failed:\n{details}{suffix}",
-                parent=self.root,
             )
         else:
-            messagebox.showinfo(
+            QMessageBox.information(
+                self.root,
                 "Import complete",
                 f"Successfully imported {imported} transformed track(s) to Rekordbox.",
-                parent=self.root,
             )
 
     @staticmethod
@@ -1276,7 +1193,7 @@ class To33RpmFeature(ConfigSubtabFeature):
             idx += 1
 
     def _show_error(self, title: str, details: str) -> None:
-        messagebox.showerror(title, details, parent=self.root)
+        QMessageBox.critical(self.root, title, details)
 
     def _register_shutdown_hook(self) -> None:
         if self._shutdown_hook_registered:
@@ -1286,13 +1203,13 @@ class To33RpmFeature(ConfigSubtabFeature):
         atexit.register(self._cleanup_unimported_outputs)
 
         if self.root is not None:
-            self.root.protocol("WM_DELETE_WINDOW", self._on_app_close)
+            self._close_watcher = _CloseWatcher(self._on_app_close, self.root)
+            self.root.installEventFilter(self._close_watcher)
 
     def _on_app_close(self) -> None:
+        # Runs on the main window's close event; the window then closes as usual.
         self.stop_preview()
         self._cleanup_unimported_outputs()
-        if self.root is not None:
-            self.root.destroy()
 
     def _load_pending_state(self) -> tuple[set[str], set[str]]:
         if not PENDING_33RPM_FILE.exists():
@@ -1407,8 +1324,10 @@ class To33RpmFeature(ConfigSubtabFeature):
             return
         max_seconds = max(1.0, self._player_duration_seconds)
         clamped = max(0.0, min(seconds, max_seconds))
-        self.player_seek_scale.configure(to=max_seconds)
-        self.player_seek_scale.set(clamped)
+        self.player_seek_scale.blockSignals(True)
+        self.player_seek_scale.setMaximum(int(round(max_seconds * _SEEK_STEPS_PER_SECOND)))
+        self.player_seek_scale.setValue(int(round(clamped * _SEEK_STEPS_PER_SECOND)))
+        self.player_seek_scale.blockSignals(False)
 
     def _update_player_time_label(self, current_seconds: float) -> None:
         current = self._format_timestamp(current_seconds)
@@ -1439,7 +1358,7 @@ class To33RpmFeature(ConfigSubtabFeature):
             busy = self._is_preview_stream_active()
 
             if busy:
-                self._player_after_id = self.root.after(250, tick)
+                self._player_after_id = call_later(250, tick)
             else:
                 self._player_after_id = None
 
@@ -1448,20 +1367,20 @@ class To33RpmFeature(ConfigSubtabFeature):
     def _stop_player_clock(self) -> None:
         if self.root is not None and self._player_after_id is not None:
             try:
-                self.root.after_cancel(self._player_after_id)
+                self._player_after_id.stop()
             except Exception:
                 logger.exception("Failed to cancel preview clock")
         self._player_after_id = None
 
-    def _on_seek_press(self, _event) -> None:
+    def _on_seek_press(self) -> None:
         self._is_dragging_seek = True
 
-    def _on_seek_release(self, _event) -> None:
+    def _on_seek_release(self) -> None:
         self._is_dragging_seek = False
         if self.player_seek_scale is None:
             return
 
-        target = float(self.player_seek_scale.get())
+        target = self.player_seek_scale.value() / _SEEK_STEPS_PER_SECOND
         self._seek_to(target)
 
     def _seek_to(self, target_seconds: float) -> None:

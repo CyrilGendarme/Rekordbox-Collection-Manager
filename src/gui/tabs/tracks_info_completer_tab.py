@@ -1,12 +1,14 @@
-import tkinter as tk
-from tkinter import ttk
 from typing import List, Optional, Callable
 import logging
 import threading
 
-from tk_ui_kit.widgets import InfoLabel, TracksList
+from PyQt6.QtWidgets import QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
+
+from qt_ui_kit import InfoLabel, TracksList, accent_button, call_in_ui
 from ...data.models import Track
-from tk_ui_kit.tab_system import ConfigSubtabFeature, FeatureContext
+from qt_ui_kit.tab_system import ConfigSubtabFeature, FeatureContext
+from qt_ui_kit.theme import SPACE_MD, SPACE_SM, SPACE_XL
+from src.gui.widgets import BoundValue, bind_label
 
 from src.core.tracks_info_completer.helpers import standardize_name
 from src.core.tracks_info_completer.actions import update_track_rekordbox_metadata
@@ -30,15 +32,15 @@ class TracksInfoCompleterFeature(ConfigSubtabFeature):
     _EDITABLE_COLS = {"name", "artist", "album", "year", "label", "genre", "bpm"}
 
     def __init__(self):
-        self.root: Optional[tk.Tk] = None
+        self.root: Optional[QWidget] = None
         self.filtered_tracks: List[Track] = []
         self.selected_track: Optional[Track] = None
         self.selected_tracks: List[Track] = []
         self.controller = None
-        self.status_var = tk.StringVar(
-            value="Select one or more tracks, then complete metadata or validate changes."
+        self.status_var = BoundValue(
+            "Select one or more tracks, then complete metadata or validate changes."
         )
-        self.complete_btn: Optional[ttk.Button] = None
+        self.complete_btn: Optional[QPushButton] = None
         self._is_completing_tracks_info = False
 
         self._edited_values: dict = {}
@@ -53,39 +55,36 @@ class TracksInfoCompleterFeature(ConfigSubtabFeature):
     def build_main_tab(self, context: FeatureContext):
         self.root = context.root
         self.controller = context.controller
-        main_frame = ttk.Frame(context.notebook)
-        context.notebook.add(main_frame, text="Tracks Info Completer")
+        main_frame = QWidget()
+        context.notebook.addTab(main_frame, "Tracks Info Completer")
 
         self._create_widgets(context, main_frame)
 
         return main_frame
 
     def _create_config_widgets(
-        self, context: FeatureContext, parent: ttk.Frame
+        self, context: FeatureContext, parent: QWidget
     ) -> None:
-        ttk.Label(
-            parent,
-            text="Tracks configuration settings coming soon...",
-        ).pack(padx=20, pady=20)
+        layout = QVBoxLayout(parent)
+        layout.setContentsMargins(SPACE_XL, SPACE_XL, SPACE_XL, SPACE_XL)
+        layout.addWidget(QLabel("Tracks configuration settings coming soon..."))
+        layout.addStretch(1)
 
     # ------------------------------------------------------------------
     # UI
     # ------------------------------------------------------------------
 
-    def _create_widgets(self, context: FeatureContext, parent: ttk.Frame):
-        container = ttk.Frame(parent)
-        container.pack(fill=tk.BOTH, expand=True, padx=10, pady=10)
-        container.columnconfigure(0, weight=1)
-        container.rowconfigure(1, weight=1)
+    def _create_widgets(self, context: FeatureContext, parent: QWidget):
+        container = QVBoxLayout(parent)
+        container.setContentsMargins(SPACE_MD, SPACE_MD, SPACE_MD, SPACE_MD)
+        container.setSpacing(SPACE_SM)
 
-        InfoLabel(
-            container,
-            text="Browse your library, multi-select tracks, then enrich Album/Year/Label before validating.",
-        ).grid(row=0, column=0, sticky="w", pady=(0, 6))
+        container.addWidget(InfoLabel(
+            "Browse your library, multi-select tracks, then enrich Album/Year/Label before validating.",
+        ))
 
         # ── TracksList ───────────────────────────────────────────────────
         self.tracks_list = TracksList(
-            container,
             columns=[
                 ("name", 260),
                 ("artist", 200),
@@ -102,41 +101,28 @@ class TracksInfoCompleterFeature(ConfigSubtabFeature):
             multiselect=True,
             editable_columns=self._EDITABLE_COLS,
         )
-        self.tracks_list.grid(row=1, column=0, sticky="nsew")
+        container.addWidget(self.tracks_list, 1)
         context.controller.register_collection_loaded_callbacks(
             self.tracks_list.set_tracks
         )
 
         # ── Buttons ──────────────────────────────────────────────────────
-        btn_frame = ttk.Frame(container)
-        btn_frame.grid(row=2, column=0, sticky="w", pady=(8, 0))
+        btn_frame = QHBoxLayout()
+        btn_frame.setSpacing(SPACE_SM)
 
-        ttk.Button(
-            btn_frame,
-            text="Standardize",
-            command=self._on_standardize,
-        ).pack(side=tk.LEFT, padx=(0, 8))
+        standardize_btn = QPushButton("Standardize")
+        standardize_btn.clicked.connect(lambda _checked=False: self._on_standardize())
+        btn_frame.addWidget(standardize_btn)
 
-        self.complete_btn = ttk.Button(
-            btn_frame,
-            text="Complete Tracks Info",
-            command=self._on_complete_tracks_info,
-        )
-        self.complete_btn.pack(side=tk.LEFT, padx=(0, 8))
+        self.complete_btn = QPushButton("Complete Tracks Info")
+        self.complete_btn.clicked.connect(lambda _checked=False: self._on_complete_tracks_info())
+        btn_frame.addWidget(self.complete_btn)
 
-        ttk.Button(
-            btn_frame,
-            text="Validate",
-            command=self._on_validate,
-            style="Accent.TButton",
-        ).pack(side=tk.LEFT)
+        btn_frame.addWidget(accent_button("Validate", on_click=self._on_validate))
+        btn_frame.addStretch(1)
+        container.addLayout(btn_frame)
 
-        ttk.Label(container, textvariable=self.status_var).grid(
-            row=3,
-            column=0,
-            sticky="w",
-            pady=(8, 0),
-        )
+        container.addWidget(bind_label(self.status_var, QLabel()))
 
     # ------------------------------------------------------------------
     # Public API
@@ -204,7 +190,7 @@ class TracksInfoCompleterFeature(ConfigSubtabFeature):
                 track.has_file_cover = False
 
         if self.root is not None and generation == self._file_cover_probe_generation:
-            self.root.after(0, self._refresh_tracks_list_display)
+            call_in_ui(self._refresh_tracks_list_display)
 
     def _refresh_tracks_list_display(self) -> None:
         if self.tracks_list is not None:
@@ -272,7 +258,7 @@ class TracksInfoCompleterFeature(ConfigSubtabFeature):
     def _set_tracks_completion_running(self, is_running: bool, status: str = "") -> None:
         self._is_completing_tracks_info = is_running
         if self.complete_btn is not None:
-            self.complete_btn.configure(state=tk.DISABLED if is_running else tk.NORMAL)
+            self.complete_btn.setEnabled(not is_running)
         if status:
             self.status_var.set(status)
 
@@ -366,14 +352,12 @@ class TracksInfoCompleterFeature(ConfigSubtabFeature):
             unexpected_error = str(exc)
 
         if self.root is not None:
-            self.root.after(
-                0,
-                lambda: self._complete_tracks_info_finished(
-                    changed_tracks=changed_tracks,
-                    failed_tracks=failed_tracks,
-                    cover_results=cover_results,
-                    unexpected_error=unexpected_error,
-                ),
+            call_in_ui(
+                self._complete_tracks_info_finished,
+                changed_tracks=changed_tracks,
+                failed_tracks=failed_tracks,
+                cover_results=cover_results,
+                unexpected_error=unexpected_error,
             )
 
     def _complete_tracks_info_finished(

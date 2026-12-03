@@ -3,11 +3,23 @@
 from __future__ import annotations
 
 import threading
-import tkinter as tk
 import webbrowser
-from tkinter import filedialog, messagebox, ttk
 from typing import Any, List, Optional
 from urllib.parse import quote_plus
+
+from PyQt6.QtWidgets import (
+    QCheckBox,
+    QComboBox,
+    QGridLayout,
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QMessageBox,
+    QProgressBar,
+    QPushButton,
+    QVBoxLayout,
+    QWidget,
+)
 
 from src.core.youtube_collection_check import (
     LikedVideo,
@@ -19,63 +31,75 @@ from src.core.youtube_collection_check import (
 )
 from src.core.youtube_collection_check.actions import build_search_query
 from src.data.models import Track
-from tk_ui_kit.widgets import InfoLabel, TracksList
+from qt_ui_kit import InfoLabel, TracksList, accent_button, call_in_ui
+from qt_ui_kit.theme import SPACE_MD, SPACE_SM, SPACE_XS
+from src.gui.widgets import ask_open_filename
 from src.user_config import persist_setting, settings
+
+
+def _page_layout(parent: QWidget) -> QVBoxLayout:
+    layout = QVBoxLayout(parent)
+    layout.setContentsMargins(SPACE_MD, SPACE_MD, SPACE_MD, SPACE_MD)
+    layout.setSpacing(SPACE_SM)
+    return layout
+
+
+def _button(text: str, on_click) -> QPushButton:
+    button = QPushButton(text)
+    button.clicked.connect(lambda _checked=False: on_click())
+    return button
 
 COOKIE_BROWSERS = ["firefox", "chrome", "edge", "brave", "opera", "vivaldi", "chromium", "safari"]
 
 
-class YoutubeNotFoundSubtab(ttk.Frame):
+class YoutubeNotFoundSubtab(QWidget):
     """Lists collection tracks with no convincing YouTube search result."""
 
-    def __init__(self, parent, root: tk.Tk, controller: Any):
+    def __init__(self, root: QWidget, controller: Any, parent: QWidget | None = None):
         super().__init__(parent)
         self._app_root = root
         self._controller = controller
         self._tracks: List[Track] = []
         self._cache = YoutubeAvailabilityCache()
         self._stop_event: Optional[threading.Event] = None
-        self._recheck_var = tk.BooleanVar(value=False)
-        self._progress_var = tk.StringVar(value="Not run yet. Results are cached between runs.")
         self._build()
 
     def _build(self) -> None:
-        self.columnconfigure(0, weight=1)
-        self.rowconfigure(3, weight=1)
+        layout = _page_layout(self)
 
-        InfoLabel(
-            self,
-            text=(
-                "Searches YouTube for each track (artist + title) and lists those with no "
-                "matching video. Only unchecked tracks are searched unless 'Recheck all' is ticked."
-            ),
-        ).grid(row=0, column=0, sticky="w", padx=10, pady=(10, 6))
+        layout.addWidget(InfoLabel(
+            "Searches YouTube for each track (artist + title) and lists those with no "
+            "matching video. Only unchecked tracks are searched unless 'Recheck all' is ticked."
+        ))
 
-        controls = ttk.Frame(self)
-        controls.grid(row=1, column=0, sticky="ew", padx=10, pady=(0, 6))
-        self._start_btn = ttk.Button(
-            controls, text="Check collection on YouTube",
-            command=self._start, style="Accent.TButton",
-        )
-        self._start_btn.pack(side=tk.LEFT, padx=(0, 8))
-        self._stop_btn = ttk.Button(controls, text="Stop", command=self._stop, state=tk.DISABLED)
-        self._stop_btn.pack(side=tk.LEFT, padx=(0, 8))
-        ttk.Checkbutton(
-            controls, text="Recheck all (ignore cache)", variable=self._recheck_var
-        ).pack(side=tk.LEFT, padx=(0, 16))
-        ttk.Button(controls, text="Search on YouTube", command=self._open_search).pack(side=tk.LEFT, padx=(0, 8))
-        ttk.Button(controls, text="Open closest result", command=self._open_best).pack(side=tk.LEFT, padx=(0, 8))
-        ttk.Button(controls, text="Mark as found", command=self._mark_found).pack(side=tk.LEFT)
+        controls = QHBoxLayout()
+        controls.setSpacing(SPACE_SM)
+        self._start_btn = accent_button("Check collection on YouTube", on_click=self._start)
+        controls.addWidget(self._start_btn)
+        self._stop_btn = _button("Stop", self._stop)
+        self._stop_btn.setEnabled(False)
+        controls.addWidget(self._stop_btn)
+        self._recheck_check = QCheckBox("Recheck all (ignore cache)")
+        controls.addWidget(self._recheck_check)
+        controls.addSpacing(SPACE_SM)
+        controls.addWidget(_button("Search on YouTube", self._open_search))
+        controls.addWidget(_button("Open closest result", self._open_best))
+        controls.addWidget(_button("Mark as found", self._mark_found))
+        controls.addStretch(1)
+        layout.addLayout(controls)
 
-        progress_row = ttk.Frame(self)
-        progress_row.grid(row=2, column=0, sticky="ew", padx=10, pady=(0, 6))
-        progress_row.columnconfigure(1, weight=1)
-        ttk.Label(progress_row, textvariable=self._progress_var).grid(row=0, column=0, sticky="w")
-        self._progress = ttk.Progressbar(progress_row, mode="determinate")
-        self._progress.grid(row=0, column=1, sticky="ew", padx=(12, 0))
+        progress_row = QHBoxLayout()
+        progress_row.setSpacing(SPACE_MD)
+        self._progress_label = QLabel("Not run yet. Results are cached between runs.")
+        progress_row.addWidget(self._progress_label)
+        self._progress = QProgressBar()
+        self._progress.setTextVisible(False)
+        self._progress.setRange(0, 100)
+        self._progress.setValue(0)
+        progress_row.addWidget(self._progress, 1)
+        layout.addLayout(progress_row)
 
         self._list = TracksList(
-            self,
             columns=[
                 ("name", 240),
                 ("artist", 180),
@@ -86,7 +110,7 @@ class YoutubeNotFoundSubtab(ttk.Frame):
             ],
             multiselect=True,
         )
-        self._list.grid(row=3, column=0, sticky="nsew", padx=10, pady=(0, 10))
+        layout.addWidget(self._list, 1)
 
     # ── Data ────────────────────────────────────────────────────────────
 
@@ -108,7 +132,7 @@ class YoutubeNotFoundSubtab(ttk.Frame):
                 not_found.append(track)
         self._list.set_tracks(not_found)
         if self._stop_event is None:
-            self._progress_var.set(
+            self._progress_label.setText(
                 f"{checked:,}/{len(self._tracks):,} tracks checked, {len(not_found):,} not found on YouTube."
             )
 
@@ -118,18 +142,18 @@ class YoutubeNotFoundSubtab(ttk.Frame):
         if self._stop_event is not None or not self._tracks:
             return
         self._stop_event = threading.Event()
-        self._start_btn.configure(state=tk.DISABLED)
-        self._stop_btn.configure(state=tk.NORMAL)
+        self._start_btn.setEnabled(False)
+        self._stop_btn.setEnabled(True)
         threading.Thread(
             target=self._worker,
-            args=(list(self._tracks), self._recheck_var.get(), self._stop_event),
+            args=(list(self._tracks), self._recheck_check.isChecked(), self._stop_event),
             daemon=True,
         ).start()
 
     def _stop(self) -> None:
         if self._stop_event is not None:
             self._stop_event.set()
-            self._progress_var.set("Stopping after the searches in progress...")
+            self._progress_label.setText("Stopping after the searches in progress...")
 
     def _worker(self, tracks: List[Track], recheck: bool, stop_event: threading.Event) -> None:
         error = ""
@@ -140,28 +164,29 @@ class YoutubeNotFoundSubtab(ttk.Frame):
                 recheck=recheck,
                 threshold=settings.YOUTUBE_MATCH_THRESHOLD,
                 stop_event=stop_event,
-                on_progress=lambda done, total, *_: self._app_root.after(
-                    0, self._on_progress, done, total
+                on_progress=lambda done, total, *_: call_in_ui(
+                    self._on_progress, done, total
                 ),
             )
         except Exception as exc:
             error = str(exc)
-        self._app_root.after(0, self._on_finished, error)
+        call_in_ui(self._on_finished, error)
 
     def _on_progress(self, done: int, total: int) -> None:
-        self._progress.configure(maximum=max(total, 1), value=done)
-        self._progress_var.set(f"Searching YouTube: {done:,}/{total:,}")
+        self._progress.setRange(0, max(total, 1))
+        self._progress.setValue(done)
+        self._progress_label.setText(f"Searching YouTube: {done:,}/{total:,}")
         if done and done % 25 == 0:
             self._refresh_list()
 
     def _on_finished(self, error: str) -> None:
         stopped = self._stop_event is not None and self._stop_event.is_set()
         self._stop_event = None
-        self._start_btn.configure(state=tk.NORMAL)
-        self._stop_btn.configure(state=tk.DISABLED)
+        self._start_btn.setEnabled(True)
+        self._stop_btn.setEnabled(False)
         self._refresh_list()
         if error:
-            messagebox.showerror("YouTube check failed", error, parent=self._app_root)
+            QMessageBox.critical(self._app_root, "YouTube check failed", error)
         elif stopped:
             self._controller.set_status("YouTube check stopped. Progress is saved.")
         else:
@@ -204,68 +229,66 @@ class YoutubeNotFoundSubtab(ttk.Frame):
         self._refresh_list()
 
 
-class YoutubeLikesSubtab(ttk.Frame):
+class YoutubeLikesSubtab(QWidget):
     """Lists liked YouTube videos that have no matching track in the collection."""
 
-    def __init__(self, parent, root: tk.Tk, controller: Any):
+    def __init__(self, root: QWidget, controller: Any, parent: QWidget | None = None):
         super().__init__(parent)
         self._app_root = root
         self._controller = controller
         self._tracks: List[Track] = []
         self._likes: List[LikedVideo] = []
         self._busy = False
-        self._playlist_var = tk.StringVar(value=settings.YOUTUBE_LIKES_PLAYLIST_URL)
-        self._browser_var = tk.StringVar(value=settings.YOUTUBE_COOKIES_BROWSER)
-        self._cookies_file_var = tk.StringVar(value=settings.YOUTUBE_COOKIES_FILE)
-        self._summary_var = tk.StringVar(value="Likes not fetched yet.")
         self._build()
 
     def _build(self) -> None:
-        self.columnconfigure(0, weight=1)
-        self.rowconfigure(4, weight=1)
+        layout = _page_layout(self)
 
-        InfoLabel(
-            self,
-            text=(
-                "Fetches your liked videos (needs your YouTube login: cookies are read from the "
-                "browser, which must be logged in, or from a cookies.txt file) and lists those "
-                "not found in the collection. For YouTube Music likes use ...playlist?list=LM."
-            ),
-        ).grid(row=0, column=0, sticky="w", padx=10, pady=(10, 6))
+        layout.addWidget(InfoLabel(
+            "Fetches your liked videos (needs your YouTube login: cookies are read from the "
+            "browser, which must be logged in, or from a cookies.txt file) and lists those "
+            "not found in the collection. For YouTube Music likes use ...playlist?list=LM."
+        ))
 
-        form = ttk.Frame(self)
-        form.grid(row=1, column=0, sticky="ew", padx=10, pady=(0, 6))
-        form.columnconfigure(1, weight=1)
+        form = QGridLayout()
+        form.setHorizontalSpacing(SPACE_SM)
+        form.setVerticalSpacing(SPACE_XS)
+        form.setColumnStretch(1, 1)
 
-        ttk.Label(form, text="Likes playlist URL:").grid(row=0, column=0, sticky="w", padx=(0, 8))
-        ttk.Entry(form, textvariable=self._playlist_var).grid(row=0, column=1, columnspan=2, sticky="ew")
+        form.addWidget(QLabel("Likes playlist URL:"), 0, 0)
+        self._playlist_edit = QLineEdit(settings.YOUTUBE_LIKES_PLAYLIST_URL)
+        form.addWidget(self._playlist_edit, 0, 1, 1, 2)
 
-        ttk.Label(form, text="Cookies from browser:").grid(row=1, column=0, sticky="w", padx=(0, 8), pady=(4, 0))
-        ttk.Combobox(
-            form, textvariable=self._browser_var, values=COOKIE_BROWSERS, width=14
-        ).grid(row=1, column=1, sticky="w", pady=(4, 0))
+        form.addWidget(QLabel("Cookies from browser:"), 1, 0)
+        self._browser_combo = QComboBox()
+        self._browser_combo.setEditable(True)
+        self._browser_combo.addItems(COOKIE_BROWSERS)
+        self._browser_combo.setCurrentText(settings.YOUTUBE_COOKIES_BROWSER)
+        self._browser_combo.setMinimumWidth(self._browser_combo.fontMetrics().averageCharWidth() * 14 + 40)
+        browser_row = QHBoxLayout()
+        browser_row.addWidget(self._browser_combo)
+        browser_row.addStretch(1)
+        form.addLayout(browser_row, 1, 1)
 
-        ttk.Label(form, text="or cookies.txt file:").grid(row=2, column=0, sticky="w", padx=(0, 8), pady=(4, 0))
-        ttk.Entry(form, textvariable=self._cookies_file_var).grid(row=2, column=1, sticky="ew", pady=(4, 0))
-        ttk.Button(form, text="Browse", command=self._choose_cookies_file).grid(
-            row=2, column=2, sticky="e", padx=(8, 0), pady=(4, 0)
-        )
+        form.addWidget(QLabel("or cookies.txt file:"), 2, 0)
+        self._cookies_file_edit = QLineEdit(settings.YOUTUBE_COOKIES_FILE)
+        form.addWidget(self._cookies_file_edit, 2, 1)
+        form.addWidget(_button("Browse", self._choose_cookies_file), 2, 2)
+        layout.addLayout(form)
 
-        controls = ttk.Frame(self)
-        controls.grid(row=2, column=0, sticky="ew", padx=10, pady=(0, 6))
-        self._fetch_btn = ttk.Button(
-            controls, text="Fetch likes", command=self._fetch, style="Accent.TButton"
-        )
-        self._fetch_btn.pack(side=tk.LEFT, padx=(0, 8))
-        ttk.Button(controls, text="Open on YouTube", command=self._open_selected).pack(side=tk.LEFT, padx=(0, 8))
-        ttk.Button(
-            controls, text="Send to YouTube Download tab", command=self._send_to_download_tab
-        ).pack(side=tk.LEFT)
+        controls = QHBoxLayout()
+        controls.setSpacing(SPACE_SM)
+        self._fetch_btn = accent_button("Fetch likes", on_click=self._fetch)
+        controls.addWidget(self._fetch_btn)
+        controls.addWidget(_button("Open on YouTube", self._open_selected))
+        controls.addWidget(_button("Send to YouTube Download tab", self._send_to_download_tab))
+        controls.addStretch(1)
+        layout.addLayout(controls)
 
-        ttk.Label(self, textvariable=self._summary_var).grid(row=3, column=0, sticky="w", padx=10, pady=(0, 6))
+        self._summary_label = QLabel("Likes not fetched yet.")
+        layout.addWidget(self._summary_label)
 
         self._list = TracksList(
-            self,
             columns=[
                 ("artist", 180),
                 ("name", 260),
@@ -276,7 +299,7 @@ class YoutubeLikesSubtab(ttk.Frame):
             ],
             multiselect=True,
         )
-        self._list.grid(row=4, column=0, sticky="nsew", padx=10, pady=(0, 10))
+        layout.addWidget(self._list, 1)
 
     # ── Data ────────────────────────────────────────────────────────────
 
@@ -292,25 +315,25 @@ class YoutubeLikesSubtab(ttk.Frame):
         for like in missing:
             setattr(like, "match_score", f"{like.score:.2f}")
         self._list.set_tracks(missing)
-        self._summary_var.set(
+        self._summary_label.setText(
             f"{len(self._likes):,} liked videos, {len(missing):,} not in the collection."
         )
 
     def _choose_cookies_file(self) -> None:
-        path = filedialog.askopenfilename(
-            parent=self._app_root, filetypes=[("Cookies", "*.txt"), ("All files", "*.*")]
+        path = ask_open_filename(
+            self._app_root, filetypes=[("Cookies", "*.txt"), ("All files", "*.*")]
         )
         if path:
-            self._cookies_file_var.set(path)
+            self._cookies_file_edit.setText(path)
 
     def _fetch(self) -> None:
         if self._busy:
             return
-        playlist_url = self._playlist_var.get().strip()
-        browser = self._browser_var.get().strip()
-        cookies_file = self._cookies_file_var.get().strip()
+        playlist_url = self._playlist_edit.text().strip()
+        browser = self._browser_combo.currentText().strip()
+        cookies_file = self._cookies_file_edit.text().strip()
         if not playlist_url:
-            messagebox.showerror("Missing URL", "Please provide the likes playlist URL.", parent=self._app_root)
+            QMessageBox.critical(self._app_root, "Missing URL", "Please provide the likes playlist URL.")
             return
 
         persist_setting("YOUTUBE_LIKES_PLAYLIST_URL", playlist_url)
@@ -318,8 +341,8 @@ class YoutubeLikesSubtab(ttk.Frame):
         persist_setting("YOUTUBE_COOKIES_FILE", cookies_file)
 
         self._busy = True
-        self._fetch_btn.configure(state=tk.DISABLED)
-        self._summary_var.set("Fetching liked videos...")
+        self._fetch_btn.setEnabled(False)
+        self._summary_label.setText("Fetching liked videos...")
         threading.Thread(
             target=self._fetch_worker, args=(playlist_url, browser, cookies_file), daemon=True
         ).start()
@@ -328,25 +351,25 @@ class YoutubeLikesSubtab(ttk.Frame):
         try:
             likes = fetch_youtube_likes(playlist_url, cookies_browser=browser, cookies_file=cookies_file)
         except Exception as exc:
-            self._app_root.after(0, self._on_fetch_failed, str(exc))
+            call_in_ui(self._on_fetch_failed, str(exc))
             return
-        self._app_root.after(0, self._on_fetched, likes)
+        call_in_ui(self._on_fetched, likes)
 
     def _on_fetched(self, likes: List[LikedVideo]) -> None:
         self._busy = False
-        self._fetch_btn.configure(state=tk.NORMAL)
+        self._fetch_btn.setEnabled(True)
         self._likes = likes
         self._refresh_list()
 
     def _on_fetch_failed(self, details: str) -> None:
         self._busy = False
-        self._fetch_btn.configure(state=tk.NORMAL)
-        self._summary_var.set("Fetching likes failed.")
-        messagebox.showerror(
+        self._fetch_btn.setEnabled(True)
+        self._summary_label.setText("Fetching likes failed.")
+        QMessageBox.critical(
+            self._app_root,
             "Could not fetch YouTube likes",
             f"{details}\n\nCheck that the browser is logged in to YouTube (and closed, for "
             "Chrome/Edge), or export a cookies.txt file and select it.",
-            parent=self._app_root,
         )
 
     # ── Row actions ─────────────────────────────────────────────────────
@@ -361,8 +384,8 @@ class YoutubeLikesSubtab(ttk.Frame):
             return
         feature = self._controller.get_feature("youtube_download")
         if feature is None or not feature.open_url(selected[0].url):
-            messagebox.showwarning(
+            QMessageBox.warning(
+                self._app_root,
                 "YouTube Download busy",
                 "The YouTube Download tab is busy. Try again once it is done.",
-                parent=self._app_root,
             )

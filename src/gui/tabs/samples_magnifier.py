@@ -2,10 +2,20 @@ from __future__ import annotations
 
 import os
 import threading
-import tkinter as tk
 from pathlib import Path
-from tkinter import filedialog, messagebox, ttk
 from typing import List
+
+from PyQt6.QtWidgets import (
+    QGridLayout,
+    QGroupBox,
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QMessageBox,
+    QPushButton,
+    QVBoxLayout,
+    QWidget,
+)
 
 from src.core.samples_magnifier.audio import (
     normalize_audio_peak,
@@ -13,7 +23,10 @@ from src.core.samples_magnifier.audio import (
     truncate_silence,
     write_audiosegment,
 )
-from tk_ui_kit.tab_system import FeatureContext, TabFeature
+from qt_ui_kit import SortableTable, accent_button, call_in_ui, mono_label, title_label
+from qt_ui_kit.tab_system import FeatureContext, TabFeature
+from qt_ui_kit.theme import SPACE_LG, SPACE_MD, SPACE_SM, SPACE_XS
+from src.gui.widgets import BoundValue, ask_directory, ask_open_filenames, bind_label, bind_line_edit
 from src.services.audio_metadata_service import copy_mp3_metadata
 from src.user_config import settings
 
@@ -24,45 +37,38 @@ class SamplesMagnifierFeature(TabFeature):
     name = "samples_magnifier"
 
     def __init__(self):
-        self.input_path = tk.StringVar()
+        self.input_path = BoundValue("")
         self.input_files: List[Path] = []
-        self.output_dir = tk.StringVar(value=str(Path.cwd() / "samples_magnified"))
-        self.status_var = tk.StringVar(value="Select one or more audio files to start.")
+        self.output_dir = BoundValue(str(Path.cwd() / "samples_magnified"))
+        self.status_var = BoundValue("Select one or more audio files to start.")
 
-        self.root: tk.Tk | None = None
-        self.tree: ttk.Treeview | None = None
-        self.run_btn: ttk.Button | None = None
+        self.root: QWidget | None = None
+        self.tree: SortableTable | None = None
+        self.run_btn: QPushButton | None = None
         self._is_running = False
 
     def build_main_tab(self, context: FeatureContext):
         self.root = context.root
 
-        main_frame = ttk.Frame(context.notebook)
-        context.notebook.add(main_frame, text="Samples Magnifier")
+        main_frame = QWidget()
+        context.notebook.addTab(main_frame, "Samples Magnifier")
         self._create_widgets(main_frame)
         return main_frame
 
-    def _create_widgets(self, parent: ttk.Frame) -> None:
-        parent.columnconfigure(0, weight=1)
-        parent.rowconfigure(0, weight=1)
+    def _create_widgets(self, parent: QWidget) -> None:
+        wrapper = QVBoxLayout(parent)
+        wrapper.setContentsMargins(SPACE_LG, SPACE_LG, SPACE_LG, SPACE_LG)
+        wrapper.setSpacing(SPACE_SM)
 
-        wrapper = ttk.Frame(parent, padding=14)
-        wrapper.grid(row=0, column=0, sticky="nsew")
-        wrapper.columnconfigure(0, weight=1)
-        wrapper.rowconfigure(2, weight=1)
+        wrapper.addWidget(title_label("Samples Magnifier"))
 
-        title = ttk.Label(
-            wrapper,
-            text="Samples Magnifier",
-            style="Title.TLabel",
-        )
-        title.grid(row=0, column=0, sticky="w", pady=(0, 8))
-
-        picker = ttk.LabelFrame(wrapper, text="Audio and Output", padding=12)
-        picker.grid(row=1, column=0, sticky="ew", pady=(0, 10))
-
+        picker = QGroupBox("Audio and Output")
+        picker_grid = QGridLayout(picker)
+        picker_grid.setHorizontalSpacing(SPACE_SM)
+        picker_grid.setVerticalSpacing(SPACE_XS)
+        picker_grid.setColumnStretch(1, 1)
         self._path_row(
-            picker,
+            picker_grid,
             "Input audio",
             self.input_path,
             self._pick_input,
@@ -70,89 +76,68 @@ class SamplesMagnifierFeature(TabFeature):
             0,
         )
         self._path_row(
-            picker,
+            picker_grid,
             "Output folder",
             self.output_dir,
             self._pick_output,
             "Choose Folder",
             1,
         )
+        wrapper.addWidget(picker)
 
-        body = ttk.Frame(wrapper)
-        body.grid(row=2, column=0, sticky="nsew")
-        body.columnconfigure(1, weight=1)
-        body.rowconfigure(0, weight=1)
+        body = QHBoxLayout()
+        body.setSpacing(SPACE_MD)
 
-        controls = ttk.LabelFrame(body, text="Processing", padding=12)
-        controls.grid(row=0, column=0, sticky="ns", padx=(0, 10))
+        controls = QGroupBox("Processing")
+        controls_layout = QVBoxLayout(controls)
+        controls_layout.setSpacing(SPACE_SM)
+        controls_layout.addWidget(QLabel(
+            "Normalize each file to -1.0 dB peak\n"
+            "and trim surrounding silence using configured thresholds."
+        ))
+        controls_layout.addSpacing(SPACE_XS)
 
-        ttk.Label(
-            controls,
-            text=(
-                "Normalize each file to -1.0 dB peak\n"
-                "and trim surrounding silence using configured thresholds."
-            ),
-            justify="left",
-        ).grid(row=0, column=0, sticky="w", pady=(0, 12))
+        self.run_btn = accent_button("Process Samples", on_click=self._start_processing)
+        controls_layout.addWidget(self.run_btn)
 
-        self.run_btn = ttk.Button(
-            controls,
-            text="Process Samples",
-            style="Accent.TButton",
-            command=self._start_processing,
+        open_btn = QPushButton("Open Output Folder")
+        open_btn.clicked.connect(lambda _checked=False: self._open_output_dir())
+        controls_layout.addWidget(open_btn)
+        controls_layout.addStretch(1)
+        body.addWidget(controls)
+
+        result = QGroupBox("Processing Results")
+        result_layout = QVBoxLayout(result)
+        self.tree = SortableTable(
+            columns=[("Source File", 260), ("Exported File", 280), ("Status", 120)],
+            height=20,
         )
-        self.run_btn.grid(row=1, column=0, sticky="ew", pady=(0, 6))
+        result_layout.addWidget(self.tree)
+        body.addWidget(result, 1)
+        wrapper.addLayout(body, 1)
 
-        open_btn = ttk.Button(
-            controls,
-            text="Open Output Folder",
-            command=self._open_output_dir,
-        )
-        open_btn.grid(row=2, column=0, sticky="ew")
-
-        result = ttk.LabelFrame(body, text="Processing Results", padding=10)
-        result.grid(row=0, column=1, sticky="nsew")
-        result.columnconfigure(0, weight=1)
-        result.rowconfigure(0, weight=1)
-
-        columns = ("source", "export", "status")
-        self.tree = ttk.Treeview(result, columns=columns, show="headings", height=20)
-        self.tree.heading("source", text="Source File")
-        self.tree.heading("export", text="Exported File")
-        self.tree.heading("status", text="Status")
-
-        self.tree.column("source", width=260, anchor="w")
-        self.tree.column("export", width=280, anchor="w")
-        self.tree.column("status", width=120, anchor="center")
-        self.tree.grid(row=0, column=0, sticky="nsew")
-
-        status = ttk.Label(wrapper, textvariable=self.status_var, style="Mono.TLabel")
-        status.grid(row=3, column=0, sticky="w", pady=(10, 0))
+        wrapper.addWidget(bind_label(self.status_var, mono_label("")))
 
     def _path_row(
         self,
-        parent: ttk.LabelFrame,
+        grid: QGridLayout,
         label: str,
-        var: tk.StringVar,
+        var: BoundValue,
         callback,
         button_text: str,
         row: int,
     ) -> None:
-        ttk.Label(parent, text=label).grid(
-            row=row,
-            column=0,
-            sticky="w",
-            padx=(0, 8),
-            pady=4,
-        )
-        entry = ttk.Entry(parent, textvariable=var, width=92)
-        entry.grid(row=row, column=1, sticky="ew", pady=4)
-        btn = ttk.Button(parent, text=button_text, command=callback)
-        btn.grid(row=row, column=2, padx=(8, 0), pady=4)
-        parent.columnconfigure(1, weight=1)
+        grid.addWidget(QLabel(label), row, 0)
+        entry = bind_line_edit(var, QLineEdit())
+        entry.setMinimumWidth(entry.fontMetrics().averageCharWidth() * 60)
+        grid.addWidget(entry, row, 1)
+        btn = QPushButton(button_text)
+        btn.clicked.connect(lambda _checked=False: callback())
+        grid.addWidget(btn, row, 2)
 
     def _pick_input(self) -> None:
-        selected = filedialog.askopenfilenames(
+        selected = ask_open_filenames(
+            self.root,
             title="Select audio files",
             filetypes=[
                 ("Audio", "*.mp3 *.wav *.flac *.ogg *.m4a *.aac"),
@@ -167,7 +152,7 @@ class SamplesMagnifierFeature(TabFeature):
                 self.input_path.set(f"{len(self.input_files)} files selected")
 
     def _pick_output(self) -> None:
-        selected = filedialog.askdirectory(title="Select output folder")
+        selected = ask_directory(self.root, title="Select output folder")
         if selected:
             self.output_dir.set(selected)
 
@@ -176,10 +161,10 @@ class SamplesMagnifierFeature(TabFeature):
         if path.exists():
             os.startfile(path)
         else:
-            messagebox.showwarning(
+            QMessageBox.warning(
+                self.root,
                 "Missing folder",
                 "Output folder does not exist yet.",
-                parent=self.root,
             )
 
     def _start_processing(self) -> None:
@@ -189,19 +174,19 @@ class SamplesMagnifierFeature(TabFeature):
         output_folder = Path(self.output_dir.get())
 
         if not self.input_files:
-            messagebox.showerror(
+            QMessageBox.critical(
+                self.root,
                 "Input missing",
                 "Please choose one or more valid input audio files.",
-                parent=self.root,
             )
             return
 
         missing = [path for path in self.input_files if not path.exists()]
         if missing:
-            messagebox.showerror(
+            QMessageBox.critical(
+                self.root,
                 "Input missing",
                 f"Some selected files are missing.\nFirst missing: {missing[0]}",
-                parent=self.root,
             )
             return
 
@@ -224,12 +209,7 @@ class SamplesMagnifierFeature(TabFeature):
 
             for idx, input_file in enumerate(input_files, start=1):
                 if self.root is not None:
-                    self.root.after(
-                        0,
-                        lambda i=idx, n=len(input_files), p=input_file: self.status_var.set(
-                            f"[{i}/{n}] Processing {p.name}..."
-                        ),
-                    )
+                    self.status_var.set(f"[{idx}/{len(input_files)}] Processing {input_file.name}...")
 
                 if input_file.suffix.lower() not in settings.AUDIO_FILES_EXTENSIOINS:
                     processed.append((input_file.name, "-", "unsupported"))
@@ -272,55 +252,39 @@ class SamplesMagnifierFeature(TabFeature):
                 exported_count += 1
 
             if self.root is not None:
-                self.root.after(0, lambda: self._render_results(processed))
-                self.root.after(
-                    0,
-                    lambda: self.status_var.set(
-                        f"Done. Exported {exported_count} file(s), skipped {skipped_count}."
-                    ),
+                call_in_ui(self._render_results, processed)
+                self.status_var.set(
+                    f"Done. Exported {exported_count} file(s), skipped {skipped_count}."
                 )
-                self.root.after(
-                    0,
-                    lambda: messagebox.showinfo(
-                        "Samples processing complete",
-                        (
-                            f"Input files: {len(input_files)}\n"
-                            f"Exported: {exported_count}\n"
-                            f"Skipped: {skipped_count}\n\n"
-                            f"Output folder: {output_folder}"
-                        ),
-                        parent=self.root,
+                call_in_ui(
+                    QMessageBox.information,
+                    self.root,
+                    "Samples processing complete",
+                    (
+                        f"Input files: {len(input_files)}\n"
+                        f"Exported: {exported_count}\n"
+                        f"Skipped: {skipped_count}\n\n"
+                        f"Output folder: {output_folder}"
                     ),
                 )
         except Exception as exc:  # noqa: BLE001
             if self.root is not None:
-                self.root.after(
-                    0,
-                    lambda: messagebox.showerror(
-                        "Samples processing failed",
-                        str(exc),
-                        parent=self.root,
-                    ),
-                )
-                self.root.after(
-                    0,
-                    lambda: self.status_var.set(
-                        "Processing failed. Check inputs and settings, then retry."
-                    ),
+                call_in_ui(QMessageBox.critical, self.root, "Samples processing failed", str(exc))
+                self.status_var.set(
+                    "Processing failed. Check inputs and settings, then retry."
                 )
         finally:
             if self.root is not None:
-                self.root.after(0, lambda: self._set_running(False))
+                call_in_ui(self._set_running, False)
 
     def _set_running(self, is_running: bool) -> None:
         self._is_running = is_running
         if self.run_btn is not None:
-            self.run_btn.configure(state="disabled" if is_running else "normal")
+            self.run_btn.setEnabled(not is_running)
 
     def _render_results(self, rows: list[tuple[str, str, str]]) -> None:
         if self.tree is None:
             return
-        for item in self.tree.get_children():
-            self.tree.delete(item)
+        self.tree.clear()
         for source, exported, status in rows:
-            self.tree.insert("", "end", values=(source, exported, status))
+            self.tree.insert(values=(source, exported, status))

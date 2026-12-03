@@ -2,14 +2,27 @@ from __future__ import annotations
 
 import os
 import threading
-import tkinter as tk
 from pathlib import Path
-from tkinter import filedialog, messagebox, ttk
 from typing import List
+
+from PyQt6.QtWidgets import (
+    QGridLayout,
+    QGroupBox,
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QMessageBox,
+    QPushButton,
+    QVBoxLayout,
+    QWidget,
+)
 
 from src.core.ripped_records_to_tracks.rtt.pipeline import SplitOutput, split_audio_file
 from src.core.ripped_records_to_tracks.rtt.segmentation import SegmentationConfig
-from tk_ui_kit.tab_system import FeatureContext, TabFeature
+from qt_ui_kit import LabeledSlider, SortableTable, accent_button, call_in_ui, mono_label, title_label
+from qt_ui_kit.tab_system import FeatureContext, TabFeature
+from qt_ui_kit.theme import SPACE_LG, SPACE_MD, SPACE_SM, SPACE_XS
+from src.gui.widgets import BoundValue, ask_directory, ask_open_filenames, bind_label, bind_line_edit
 
 
 class RippedRecordsToTracksFeature(TabFeature):
@@ -18,53 +31,47 @@ class RippedRecordsToTracksFeature(TabFeature):
     name = "ripped_records_to_tracks"
 
     def __init__(self):
-        self.input_path = tk.StringVar()
+        self.input_path = BoundValue("")
         self.input_files: List[Path] = []
-        self.output_dir = tk.StringVar(value=str(Path.cwd() / "output_tracks"))
-        self.status_var = tk.StringVar(value="Select one or more audio files to start.")
+        self.output_dir = BoundValue(str(Path.cwd() / "output_tracks"))
+        self.status_var = BoundValue("Select one or more audio files to start.")
 
-        self.min_track = tk.DoubleVar(value=40.0)
-        self.silence_db = tk.DoubleVar(value=-36.0)
-        self.silence_min = tk.DoubleVar(value=2.0)
-        self.music_low_hz = tk.DoubleVar(value=200.0)
-        self.music_high_hz = tk.DoubleVar(value=400.0)
-        self.trim_silence_db = tk.DoubleVar(value=-52.0)
-        self.input_trim_min_active_s = tk.DoubleVar(value=0.10)
+        # Slider values (BoundValue: read by the worker thread).
+        self.min_track = BoundValue(40.0)
+        self.silence_db = BoundValue(-36.0)
+        self.silence_min = BoundValue(2.0)
+        self.music_low_hz = BoundValue(200.0)
+        self.music_high_hz = BoundValue(400.0)
+        self.trim_silence_db = BoundValue(-52.0)
+        self.input_trim_min_active_s = BoundValue(0.10)
 
-        self.root: tk.Tk | None = None
-        self.tree: ttk.Treeview | None = None
-        self.run_btn: ttk.Button | None = None
+        self.root: QWidget | None = None
+        self.tree: SortableTable | None = None
+        self.run_btn: QPushButton | None = None
         self._is_running = False
 
     def build_main_tab(self, context: FeatureContext):
         self.root = context.root
 
-        main_frame = ttk.Frame(context.notebook)
-        context.notebook.add(main_frame, text="Ripped Records")
+        main_frame = QWidget()
+        context.notebook.addTab(main_frame, "Ripped Records")
         self._create_widgets(main_frame)
         return main_frame
 
-    def _create_widgets(self, parent: ttk.Frame) -> None:
-        parent.columnconfigure(0, weight=1)
-        parent.rowconfigure(0, weight=1)
+    def _create_widgets(self, parent: QWidget) -> None:
+        wrapper = QVBoxLayout(parent)
+        wrapper.setContentsMargins(SPACE_LG, SPACE_LG, SPACE_LG, SPACE_LG)
+        wrapper.setSpacing(SPACE_SM)
 
-        wrapper = ttk.Frame(parent, padding=14)
-        wrapper.grid(row=0, column=0, sticky="nsew")
-        wrapper.columnconfigure(0, weight=1)
-        wrapper.rowconfigure(2, weight=1)
+        wrapper.addWidget(title_label("Ripped Records to Tracks"))
 
-        title = ttk.Label(
-            wrapper,
-            text="Ripped Records to Tracks",
-            style="Title.TLabel",
-        )
-        title.grid(row=0, column=0, sticky="w", pady=(0, 8))
-
-        picker = ttk.LabelFrame(wrapper, text="Audio and Output", padding=12)
-        picker.grid(row=1, column=0, sticky="ew", pady=(0, 10))
-
+        picker = QGroupBox("Audio and Output")
+        picker_grid = QGridLayout(picker)
+        picker_grid.setHorizontalSpacing(SPACE_SM)
+        picker_grid.setVerticalSpacing(SPACE_XS)
+        picker_grid.setColumnStretch(1, 1)
         self._path_row(
-            picker,
+            picker_grid,
             "Input audio",
             self.input_path,
             self._pick_input,
@@ -72,29 +79,31 @@ class RippedRecordsToTracksFeature(TabFeature):
             0,
         )
         self._path_row(
-            picker,
+            picker_grid,
             "Output folder",
             self.output_dir,
             self._pick_output,
             "Choose Folder",
             1,
         )
+        wrapper.addWidget(picker)
 
-        body = ttk.Frame(wrapper)
-        body.grid(row=2, column=0, sticky="nsew")
-        body.columnconfigure(1, weight=1)
-        body.rowconfigure(0, weight=1)
+        body = QHBoxLayout()
+        body.setSpacing(SPACE_MD)
 
-        controls = ttk.LabelFrame(body, text="Segmentation Rules", padding=12)
-        controls.grid(row=0, column=0, sticky="ns", padx=(0, 10))
+        controls = QGroupBox("Segmentation Rules")
+        controls_grid = QGridLayout(controls)
+        controls_grid.setHorizontalSpacing(SPACE_MD)
+        controls_grid.setVerticalSpacing(SPACE_SM)
+        controls_grid.setColumnStretch(1, 1)
 
-        self._slider(controls, "Min track length (s)", self.min_track, 10.0, 240.0, 0)
-        self._slider(controls, "Silence threshold (dB)", self.silence_db, -70.0, -10.0, 1)
-        self._slider(controls, "Min silence window (s)", self.silence_min, 0.2, 6.0, 2)
-        self._slider(controls, "Music low freq (Hz)", self.music_low_hz, 20.0, 1000.0, 3)
-        self._slider(controls, "Music high freq (Hz)", self.music_high_hz, 100.0, 5000.0, 4)
+        self._slider(controls_grid, "Min track length (s)", self.min_track, 10.0, 240.0, 0)
+        self._slider(controls_grid, "Silence threshold (dB)", self.silence_db, -70.0, -10.0, 1)
+        self._slider(controls_grid, "Min silence window (s)", self.silence_min, 0.2, 6.0, 2)
+        self._slider(controls_grid, "Music low freq (Hz)", self.music_low_hz, 20.0, 1000.0, 3)
+        self._slider(controls_grid, "Music high freq (Hz)", self.music_high_hz, 100.0, 5000.0, 4)
         self._slider(
-            controls,
+            controls_grid,
             "Trim start/end silence (dB)",
             self.trim_silence_db,
             -80.0,
@@ -102,7 +111,7 @@ class RippedRecordsToTracksFeature(TabFeature):
             5,
         )
         self._slider(
-            controls,
+            controls_grid,
             "Ignore non-silence shorter than (s)",
             self.input_trim_min_active_s,
             0.02,
@@ -110,84 +119,69 @@ class RippedRecordsToTracksFeature(TabFeature):
             6,
         )
 
-        self.run_btn = ttk.Button(
-            controls,
-            text="Split Into Tracks",
-            style="Accent.TButton",
-            command=self._start_split,
+        self.run_btn = accent_button("Split Into Tracks", on_click=self._start_split)
+        controls_grid.setRowMinimumHeight(7, SPACE_SM)
+        controls_grid.addWidget(self.run_btn, 8, 0, 1, 2)
+
+        self.open_btn = QPushButton("Open Output Folder")
+        self.open_btn.clicked.connect(lambda _checked=False: self._open_output_dir())
+        controls_grid.addWidget(self.open_btn, 9, 0, 1, 2)
+        controls_grid.setRowStretch(10, 1)
+        controls.setMinimumWidth(560)
+        body.addWidget(controls)
+
+        result = QGroupBox("Detected Timeline")
+        result_layout = QVBoxLayout(result)
+        self.tree = SortableTable(
+            columns=[
+                ("Source File", 220),
+                ("#", 40),
+                ("Artist - Track - Album - Record Ref", 360),
+                ("Start (s)", 80),
+                ("End (s)", 80),
+                ("Duration (s)", 90),
+            ],
+            height=20,
         )
-        self.run_btn.grid(row=7, column=0, columnspan=2, sticky="ew", pady=(14, 4))
+        result_layout.addWidget(self.tree)
+        body.addWidget(result, 1)
+        wrapper.addLayout(body, 1)
 
-        self.open_btn = ttk.Button(
-            controls,
-            text="Open Output Folder",
-            command=self._open_output_dir,
-        )
-        self.open_btn.grid(row=8, column=0, columnspan=2, sticky="ew")
-
-        result = ttk.LabelFrame(body, text="Detected Timeline", padding=10)
-        result.grid(row=0, column=1, sticky="nsew")
-        result.columnconfigure(0, weight=1)
-        result.rowconfigure(0, weight=1)
-
-        columns = ("source", "track", "meta", "start", "end", "duration")
-        self.tree = ttk.Treeview(result, columns=columns, show="headings", height=20)
-        self.tree.heading("source", text="Source File")
-        self.tree.heading("track", text="#")
-        self.tree.heading("meta", text="Artist - Track - Album - Record Ref")
-        self.tree.heading("start", text="Start (s)")
-        self.tree.heading("end", text="End (s)")
-        self.tree.heading("duration", text="Duration (s)")
-
-        self.tree.column("source", width=220, anchor="w")
-        self.tree.column("track", width=40, anchor="center")
-        self.tree.column("meta", width=360, anchor="w")
-        self.tree.column("start", width=80, anchor="e")
-        self.tree.column("end", width=80, anchor="e")
-        self.tree.column("duration", width=90, anchor="e")
-        self.tree.grid(row=0, column=0, sticky="nsew")
-
-        status = ttk.Label(wrapper, textvariable=self.status_var, style="Mono.TLabel")
-        status.grid(row=3, column=0, sticky="w", pady=(10, 0))
+        wrapper.addWidget(bind_label(self.status_var, mono_label("")))
 
     def _path_row(
         self,
-        parent: ttk.LabelFrame,
+        grid: QGridLayout,
         label: str,
-        var: tk.StringVar,
+        var: BoundValue,
         callback,
         button_text: str,
         row: int,
     ) -> None:
-        ttk.Label(parent, text=label).grid(
-            row=row,
-            column=0,
-            sticky="w",
-            padx=(0, 8),
-            pady=4,
-        )
-        entry = ttk.Entry(parent, textvariable=var, width=92)
-        entry.grid(row=row, column=1, sticky="ew", pady=4)
-        btn = ttk.Button(parent, text=button_text, command=callback)
-        btn.grid(row=row, column=2, padx=(8, 0), pady=4)
-        parent.columnconfigure(1, weight=1)
+        grid.addWidget(QLabel(label), row, 0)
+        entry = bind_line_edit(var, QLineEdit())
+        entry.setMinimumWidth(entry.fontMetrics().averageCharWidth() * 60)
+        grid.addWidget(entry, row, 1)
+        btn = QPushButton(button_text)
+        btn.clicked.connect(lambda _checked=False: callback())
+        grid.addWidget(btn, row, 2)
 
     def _slider(
         self,
-        parent: ttk.LabelFrame,
+        grid: QGridLayout,
         label: str,
-        var: tk.DoubleVar,
+        var: BoundValue,
         frm: float,
         to: float,
         row: int,
     ) -> None:
-        ttk.Label(parent, text=label).grid(row=row, column=0, sticky="w")
-        scale = ttk.Scale(parent, variable=var, from_=frm, to=to)
-        scale.grid(row=row, column=1, sticky="ew", padx=(10, 0), pady=4)
-        parent.columnconfigure(1, weight=1)
+        grid.addWidget(QLabel(label), row, 0)
+        slider = LabeledSlider(from_=frm, to=to, value=var.get(), command=var.set, label_width=9)
+        grid.addWidget(slider, row, 1)
 
     def _pick_input(self) -> None:
-        selected = filedialog.askopenfilenames(
+        selected = ask_open_filenames(
+            self.root,
             title="Select audio files",
             filetypes=[
                 ("Audio", "*.mp3 *.wav *.flac *.ogg *.m4a"),
@@ -202,7 +196,7 @@ class RippedRecordsToTracksFeature(TabFeature):
                 self.input_path.set(f"{len(self.input_files)} files selected")
 
     def _pick_output(self) -> None:
-        selected = filedialog.askdirectory(title="Select output folder")
+        selected = ask_directory(self.root, title="Select output folder")
         if selected:
             self.output_dir.set(selected)
 
@@ -211,10 +205,10 @@ class RippedRecordsToTracksFeature(TabFeature):
         if path.exists():
             os.startfile(path)
         else:
-            messagebox.showwarning(
+            QMessageBox.warning(
+                self.root,
                 "Missing folder",
                 "Output folder does not exist yet.",
-                parent=self.root,
             )
 
     def _start_split(self) -> None:
@@ -224,19 +218,19 @@ class RippedRecordsToTracksFeature(TabFeature):
         output_folder = Path(self.output_dir.get())
 
         if not self.input_files:
-            messagebox.showerror(
+            QMessageBox.critical(
+                self.root,
                 "Input missing",
                 "Please choose one or more valid input audio files.",
-                parent=self.root,
             )
             return
 
         missing = [path for path in self.input_files if not path.exists()]
         if missing:
-            messagebox.showerror(
+            QMessageBox.critical(
+                self.root,
                 "Input missing",
                 f"Some selected files are missing.\nFirst missing: {missing[0]}",
-                parent=self.root,
             )
             return
 
@@ -267,12 +261,7 @@ class RippedRecordsToTracksFeature(TabFeature):
             results: List[tuple[Path, SplitOutput]] = []
             for idx, input_file in enumerate(input_files, start=1):
                 if self.root is not None:
-                    self.root.after(
-                        0,
-                        lambda i=idx, n=len(input_files), p=input_file: self.status_var.set(
-                            f"[{i}/{n}] Splitting {p.name}..."
-                        ),
-                    )
+                    self.status_var.set(f"[{idx}/{len(input_files)}] Splitting {input_file.name}...")
 
                 result = split_audio_file(
                     file_path=input_file,
@@ -283,7 +272,7 @@ class RippedRecordsToTracksFeature(TabFeature):
 
             if not results:
                 if self.root is not None:
-                    self.root.after(0, lambda: self.status_var.set("No files processed."))
+                    self.status_var.set("No files processed.")
                 return
 
             total_tracks = sum(
@@ -291,50 +280,38 @@ class RippedRecordsToTracksFeature(TabFeature):
             )
 
             if self.root is not None:
-                self.root.after(0, lambda: self._render_results(results))
-                self.root.after(
-                    0,
-                    lambda: self.status_var.set(
-                        f"Done. Processed {len(results)} file(s), created {total_tracks} tracks total."
-                    ),
+                call_in_ui(self._render_results, results)
+                self.status_var.set(
+                    f"Done. Processed {len(results)} file(s), created {total_tracks} tracks total."
                 )
-                self.root.after(
-                    0,
-                    lambda: messagebox.showinfo(
-                        "Split complete",
-                        (
-                            f"Processed {len(results)} file(s).\n"
-                            f"Total tracks exported: {total_tracks}\n\n"
-                            f"Output folder: {output_folder}"
-                        ),
-                        parent=self.root,
+                call_in_ui(
+                    QMessageBox.information,
+                    self.root,
+                    "Split complete",
+                    (
+                        f"Processed {len(results)} file(s).\n"
+                        f"Total tracks exported: {total_tracks}\n\n"
+                        f"Output folder: {output_folder}"
                     ),
                 )
         except Exception as exc:  # noqa: BLE001
             if self.root is not None:
-                self.root.after(
-                    0,
-                    lambda: messagebox.showerror("Split failed", str(exc), parent=self.root),
-                )
-                self.root.after(
-                    0,
-                    lambda: self.status_var.set("Split failed. Adjust parameters and retry."),
-                )
+                call_in_ui(QMessageBox.critical, self.root, "Split failed", str(exc))
+                self.status_var.set("Split failed. Adjust parameters and retry.")
         finally:
             if self.root is not None:
-                self.root.after(0, lambda: self._set_running(False))
+                call_in_ui(self._set_running, False)
 
     def _set_running(self, is_running: bool) -> None:
         self._is_running = is_running
         if self.run_btn is not None:
-            self.run_btn.configure(state="disabled" if is_running else "normal")
+            self.run_btn.setEnabled(not is_running)
 
     def _render_results(self, results: List[tuple[Path, SplitOutput]]) -> None:
         if self.tree is None:
             return
 
-        for item in self.tree.get_children():
-            self.tree.delete(item)
+        self.tree.clear()
 
         total_tracks = 0
         for input_file, result in results:
@@ -350,8 +327,6 @@ class RippedRecordsToTracksFeature(TabFeature):
                 meta_text = f"{artist} - {title} - {album} - {record_ref}"
 
                 self.tree.insert(
-                    "",
-                    "end",
                     values=(
                         input_file.name,
                         idx + 1,

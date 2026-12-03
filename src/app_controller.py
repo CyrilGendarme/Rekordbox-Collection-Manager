@@ -4,6 +4,8 @@ import unicodedata
 from typing import Callable, Dict, Iterable, List, Optional
 from pathlib import Path
 
+from qt_ui_kit import call_in_ui
+
 from .data.models import Track
 from .data.rekrodbox_dao import RekordboxDAO
 from .gui.main_window import MainWindow
@@ -172,7 +174,8 @@ class AppController:
                 self.set_status(
                     f"Loaded {len(tracks):,} tracks and {len(playlists):,} playlists"
                 )
-                self.call_collection_loaded_callbacks(tracks)
+                # Callbacks update widgets: run them on the GUI thread.
+                call_in_ui(self.call_collection_loaded_callbacks, tracks)
 
             except Exception as exc:
                 self.logger.exception("Failed to refresh collection")

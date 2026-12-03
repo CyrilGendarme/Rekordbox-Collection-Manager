@@ -1,7 +1,9 @@
 import pyautogui
 pyautogui.FAILSAFE = False
-from PIL import ImageTk
-import tkinter as tk
+from PyQt6.QtCore import Qt
+from PyQt6.QtGui import QImage, QPixmap
+from PyQt6.QtWidgets import QDialog, QLabel, QPushButton, QVBoxLayout
+
 
 def screenshot_and_show(region=None, title="Screenshot Preview"):
     """
@@ -9,15 +11,20 @@ def screenshot_and_show(region=None, title="Screenshot Preview"):
     region: (left, top, width, height) or None for full screen
     """
     screenshot = pyautogui.screenshot(region=region)
-    root = tk.Toplevel()
-    root.title(title)
-    root.attributes('-topmost', True)
-    img = ImageTk.PhotoImage(screenshot)
-    panel = tk.Label(root, image=img)
-    panel.image = img  # Prevent garbage collection!
-    panel.pack(padx=10, pady=10)
-    ok_btn = tk.Button(root, text="OK", command=root.destroy)
-    ok_btn.pack(pady=10)
-    root.grab_set()  # Make modal
-    root.wait_window()  # Wait until closed
+    dialog = QDialog()
+    dialog.setWindowTitle(title)
+    dialog.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint, True)
+    layout = QVBoxLayout(dialog)
+    layout.setContentsMargins(10, 10, 10, 10)
+    rgb = screenshot.convert("RGB")
+    image = QImage(
+        rgb.tobytes(), rgb.width, rgb.height, rgb.width * 3, QImage.Format.Format_RGB888
+    ).copy()
+    panel = QLabel()
+    panel.setPixmap(QPixmap.fromImage(image))
+    layout.addWidget(panel)
+    ok_btn = QPushButton("OK")
+    ok_btn.clicked.connect(dialog.accept)
+    layout.addWidget(ok_btn, alignment=Qt.AlignmentFlag.AlignCenter)
+    dialog.exec()  # Modal: wait until closed
     return screenshot
