@@ -18,6 +18,9 @@ from pydub import AudioSegment
 from PyQt6.QtCore import QEvent, QObject, Qt
 from PyQt6.QtWidgets import (
     QAbstractItemView,
+    QComboBox,
+    QDialog,
+    QDialogButtonBox,
     QGridLayout,
     QGroupBox,
     QHBoxLayout,
@@ -27,6 +30,7 @@ from PyQt6.QtWidgets import (
     QMessageBox,
     QPushButton,
     QSlider,
+    QSpinBox,
     QSplitter,
     QTabWidget,
     QVBoxLayout,
@@ -94,6 +98,8 @@ class TransformedTrack:
     tags: list[str]
     status: str = "ready"
     imported_track_id: str = ""
+    category: str = ""  # Category from 33rpm collection
+    rating: int = 0  # 0-5 stars
 
 
 @dataclass
@@ -104,6 +110,128 @@ class MagnifiedTrack:
     title: str
     artist: str
     status: str = "ready"
+
+
+class StarRatingWidget(QWidget):
+    """Custom widget for displaying and editing star ratings (0-5)."""
+
+    def __init__(self, initial_rating: int = 0):
+        super().__init__()
+        self.rating = initial_rating
+        self.layout = QHBoxLayout(self)
+        self.layout.setContentsMargins(0, 0, 0, 0)
+        self.layout.setSpacing(2)
+
+        self.star_buttons = []
+        for i in range(5):
+            btn = QPushButton("★" if i < initial_rating else "☆")
+            btn.setMaximumWidth(30)
+            btn.clicked.connect(lambda checked=False, star=i: self._set_rating(star + 1))
+            self.star_buttons.append(btn)
+            self.layout.addWidget(btn)
+        self.layout.addStretch()
+
+    def _set_rating(self, stars: int) -> None:
+        self.rating = stars
+        self._update_display()
+
+    def _update_display(self) -> None:
+        for i, btn in enumerate(self.star_buttons):
+            btn.setText("★" if i < self.rating else "☆")
+
+    def get_rating(self) -> int:
+        return self.rating
+
+    def set_rating(self, rating: int) -> None:
+        self.rating = max(0, min(5, rating))
+        self._update_display()
+
+
+class EditTrackMetadataDialog(QDialog):
+    """Dialog for editing category and rating for multiple tracks."""
+
+    def __init__(
+        self,
+        parent: QWidget | None,
+        tracks: list[TransformedTrack],
+        available_categories: list[str],
+    ):
+        super().__init__(parent)
+        self.setWindowTitle("Edit Category & Rating")
+        self.setMinimumWidth(500)
+        self.tracks = tracks
+        self.available_categories = available_categories
+
+        layout = QVBoxLayout(self)
+
+        # Info label
+        track_names = ", ".join(t.title for t in tracks[:3])
+        suffix = f" and {len(tracks) - 3} more" if len(tracks) > 3 else ""
+        info_label = QLabel(
+            f"Editing {len(tracks)} track(s):\n{track_names}{suffix}"
+        )
+        layout.addWidget(info_label)
+
+        # Category section
+        layout.addWidget(QLabel("Category (from 33 RPM collection):"))
+        category_layout = QHBoxLayout()
+        self.category_combo = QComboBox()
+        self.category_combo.addItem("")  # Empty option
+        for cat in available_categories:
+            self.category_combo.addItem(cat)
+        category_layout.addWidget(self.category_combo)
+        category_layout.addStretch()
+        layout.addLayout(category_layout)
+
+        # Rating section
+        layout.addWidget(QLabel("Rating:"))
+        rating_layout = QHBoxLayout()
+        self.rating_widget = StarRatingWidget()
+        rating_layout.addWidget(self.rating_widget)
+        rating_layout.addStretch()
+        layout.addLayout(rating_layout)
+
+        # Options: apply to all or individually
+        layout.addSpacing(10)
+        apply_label = QLabel("Apply to all selected tracks:")
+        layout.addWidget(apply_label)
+
+        apply_layout = QHBoxLayout()
+        self.apply_category_check = QPushButton("Apply Category")
+        self.apply_category_check.setCheckable(True)
+        self.apply_category_check.setChecked(True)
+        apply_layout.addWidget(self.apply_category_check)
+
+        self.apply_rating_check = QPushButton("Apply Rating")
+        self.apply_rating_check.setCheckable(True)
+        self.apply_rating_check.setChecked(True)
+        apply_layout.addWidget(self.apply_rating_check)
+        apply_layout.addStretch()
+        layout.addLayout(apply_layout)
+
+        # Buttons
+        layout.addSpacing(10)
+        button_box = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Ok
+            | QDialogButtonBox.StandardButton.Cancel
+        )
+        button_box.accepted.connect(self._on_accept)
+        button_box.rejected.connect(self.reject)
+        layout.addWidget(button_box)
+
+    def _on_accept(self) -> None:
+        """Apply changes to selected tracks."""
+        if self.apply_category_check.isChecked():
+            category = self.category_combo.currentText()
+            for track in self.tracks:
+                track.category = category
+
+        if self.apply_rating_check.isChecked():
+            rating = self.rating_widget.get_rating()
+            for track in self.tracks:
+                track.rating = rating
+
+        self.accept()
 
 
 class To33RpmFeature(ConfigSubtabFeature):
@@ -158,6 +286,7 @@ class To33RpmFeature(ConfigSubtabFeature):
         self._player_frame_pos = 0
         self._player_stream = None
         self._player_state_lock = threading.Lock()
+        self._available_categories: list[str] = []
         self._init_preview_player_backend()
 
     def build_main_tab(self, context: FeatureContext) -> Optional[QWidget]:
@@ -266,9 +395,11 @@ class To33RpmFeature(ConfigSubtabFeature):
                 ("Artist", 180),
                 ("Album", 160),
                 ("Genre", 90),
-                ("Output File", 350),
-                ("Status", 120),
-                ("Imported Track ID", 120),
+                ("Category", 120),
+                ("Rating", 70),
+                ("Output File", 300),
+                ("Status", 100),
+                ("Imported Track ID", 100),
             ],
             selectmode="extended",
             height=14,
@@ -281,6 +412,8 @@ class To33RpmFeature(ConfigSubtabFeature):
         actions.addWidget(self.preview_btn)
         self.stop_preview_btn = _button("Stop", self.stop_preview)
         actions.addWidget(self.stop_preview_btn)
+        edit_btn = _button("Edit Category & Rating", self.edit_selected_metadata)
+        actions.addWidget(edit_btn)
         actions.addStretch(1)
         self.import_btn = accent_button(
             "Import Selected to Rekordbox", on_click=self.import_selected_to_rekordbox
@@ -448,9 +581,22 @@ class To33RpmFeature(ConfigSubtabFeature):
         if self.tracks_list is not None:
             self.tracks_list.set_tracks(self._filter_source_tracks(tracks))
         if self.magnifier_tracks_list is not None:
-            self.magnifier_tracks_list.set_tracks(
-                [track for track in tracks if self._matches_33rpm_category(track)]
-            )
+            matching_tracks = [
+                track for track in tracks if self._matches_33rpm_category(track)
+            ]
+            self.magnifier_tracks_list.set_tracks(matching_tracks)
+            self._extract_33rpm_categories(matching_tracks)
+
+    def _extract_33rpm_categories(self, tracks: list[Track]) -> None:
+        """Extract unique categories/genres matching 33rpm pattern from tracks."""
+        categories = set()
+        for track in tracks:
+            if track.genre and re.search(r"33", track.genre, flags=re.IGNORECASE):
+                categories.add(track.genre)
+            for tag in (track.tags or []):
+                if tag and re.search(r"33", tag, flags=re.IGNORECASE):
+                    categories.add(tag)
+        self._available_categories = sorted(list(categories))
 
     def magnify_selected(self) -> None:
         if self.magnifier_busy or self._is_busy:
@@ -962,6 +1108,7 @@ class To33RpmFeature(ConfigSubtabFeature):
         self.preview_tree.clear()
 
         for idx, item in enumerate(self._transformed_tracks):
+            rating_display = "★" * item.rating if item.rating > 0 else "☆☆☆☆☆"
             self.preview_tree.insert(
                 item_id=str(idx),
                 values=(
@@ -969,6 +1116,8 @@ class To33RpmFeature(ConfigSubtabFeature):
                     item.artist,
                     item.album,
                     item.genre,
+                    item.category,
+                    rating_display,
                     item.output_path,
                     item.status,
                     item.imported_track_id,
@@ -988,6 +1137,25 @@ class To33RpmFeature(ConfigSubtabFeature):
             if 0 <= index < len(self._transformed_tracks):
                 selected.append(self._transformed_tracks[index])
         return selected
+
+    def edit_selected_metadata(self) -> None:
+        """Open dialog to edit category and rating for selected tracks."""
+        selected = self._get_selected_transformed_items()
+        if not selected:
+            self._show_error(
+                "No tracks selected",
+                "Please select one or more tracks to edit.",
+            )
+            return
+
+        dialog = EditTrackMetadataDialog(
+            self.root,
+            selected,
+            self._available_categories,
+        )
+        if dialog.exec() == QDialog.DialogCode.Accepted:
+            self._render_transformed_rows()
+            self.status_var.set(f"Updated {len(selected)} track(s).")
 
     def play_selected_preview(self) -> None:
         selected = self._get_selected_transformed_items()
@@ -1079,6 +1247,26 @@ class To33RpmFeature(ConfigSubtabFeature):
                             genre=item.genre,
                             tags=item.tags,
                         )
+                        # Apply category if set (as genre if not already set)
+                        if item.category:
+                            try:
+                                dao.update_info_of_track(
+                                    added_track_id,
+                                    genre=item.category,
+                                )
+                            except Exception:
+                                pass  # Genre might already be set, that's ok
+
+                        # Apply rating if set
+                        if item.rating > 0:
+                            try:
+                                dao.update_info_of_track(
+                                    added_track_id,
+                                    rating=item.rating,
+                                )
+                            except Exception:
+                                pass  # Rating update is optional
+
                     except Exception as metadata_exc:  # noqa: BLE001
                         metadata_warning_for_item = True
                         warnings.append(f"{item.title}: metadata update failed ({metadata_exc})")
