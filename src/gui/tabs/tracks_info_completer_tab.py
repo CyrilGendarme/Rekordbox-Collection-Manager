@@ -1,6 +1,7 @@
 from typing import List, Optional, Callable
 import logging
 import threading
+from pathlib import Path
 
 from PyQt6.QtWidgets import QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
 
@@ -165,11 +166,18 @@ class TracksInfoCompleterFeature(ConfigSubtabFeature):
     def _queue_file_cover_probe(self, tracks: List[Track]) -> None:
         """Check, in the background, whether each track's audio file already
         has an embedded cover. Results are cached on the Track instance."""
-        to_probe = [t for t in tracks if t.has_file_cover is None and t.file_path]
+        candidates = [t for t in tracks if t.has_file_cover is None and t.file_path]
+        to_probe = [t for t in candidates if Path(t.file_path).is_file()]
+        missing_count = len(candidates) - len(to_probe)
+        if missing_count:
+            logger.warning(
+                "Skipping cover inspection for %d tracks with missing local audio files",
+                missing_count,
+            )
+        self._file_cover_probe_generation += 1
         if not to_probe:
             return
 
-        self._file_cover_probe_generation += 1
         generation = self._file_cover_probe_generation
         threading.Thread(
             target=self._file_cover_probe_worker,

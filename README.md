@@ -21,6 +21,12 @@ Before running the application, make sure you complete the following setup steps
 
 Create and configure the .env file with the required settings for your environment before launching the application.
 
+For Dropbox-synced Rekordbox collections, internal `/contents_...` paths are
+resolved relative to the Rekordbox folder containing the `xml` directory.
+If the XML is stored elsewhere, set `REKORDBOX_CLOUD_ROOT` in `.env` to the
+local Dropbox Rekordbox folder containing the `contents_...` directories.
+Files must be available locally before they can be processed.
+
 ### Install FFmpeg
 
 FFmpeg is required for exporting .wav tracks correctly.

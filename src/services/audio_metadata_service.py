@@ -495,6 +495,9 @@ def resize_cover_jpeg(image_bytes: bytes, max_size: int) -> bytes:
 def has_embedded_cover(file_path: str | Path) -> bool:
     """True when the audio file already carries an embedded picture."""
     path = Path(file_path)
+    if not path.is_file():
+        logger.warning("Cannot inspect embedded cover; audio file not found: %s", path)
+        return False
     suffix = path.suffix.lower()
     try:
         if suffix in {".mp3", ".wav"}:

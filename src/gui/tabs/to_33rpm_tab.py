@@ -1329,7 +1329,7 @@ class To33RpmFeature(ConfigSubtabFeature):
             if not candidate:
                 continue
             path = str(candidate).strip()
-            if path and os.path.exists(path):
+            if path and Path(path).is_file():
                 return path
         return None
 

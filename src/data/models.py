@@ -1,8 +1,7 @@
 from dataclasses import dataclass
+from pathlib import Path, PurePosixPath
 from typing import List, Optional, Dict, Any
 from pyrekordbox.db6.database import DjmdContent
-
-from pathlib import Path
 
 from src.user_config import USER, settings
 
@@ -64,22 +63,38 @@ class Track:
             getattr(row, "rb_LocalFolderPath", None),
         ]
 
+        fallback = None
+        cloud_root = (
+            Path(settings.REKORDBOX_CLOUD_ROOT).expanduser()
+            if settings.REKORDBOX_CLOUD_ROOT
+            else Path(settings.REKORDBOX_COLLECTION_TRACKS_XML_FILE_PATH).expanduser().parent.parent
+        )
         for candidate in candidates:
             path = str(candidate or "").strip()
             if not path:
                 continue
             normalized = path.replace("\\", "/")
 
-            # Skip Rekordbox internal content mount paths when a real local path exists.
             if normalized.startswith("/contents_"):
+                parts = PurePosixPath(normalized).parts[1:]
+                if parts and all(part not in {".", ".."} and ":" not in part for part in parts):
+                    local_path = cloud_root.joinpath(*parts)
+                    if local_path.is_file():
+                        return str(local_path)
                 continue
             
-            path = path.replace(f"C:/Users/{USER}/Desktop/musique", f"C:/Users/{USER}/Desktop/musique/tracks")
-            path = path.replace("tracks/tracks", "tracks")
-            return path
+            if fallback is None:
+                fallback = path
+            if Path(path).is_file():
+                return path
+            rewritten = normalized.replace(
+                f"C:/Users/{USER}/Desktop/musique",
+                f"C:/Users/{USER}/Desktop/musique/tracks",
+            ).replace("tracks/tracks", "tracks")
+            if rewritten != normalized and Path(rewritten).is_file():
+                return rewritten
 
-        fallback = str(getattr(row, "OrgFolderPath", "") or "").strip()
-        return fallback or None
+        return fallback
 
     @classmethod
     def from_djmdContent(cls, row: DjmdContent) -> "Track":

@@ -30,6 +30,7 @@ class Settings(BaseSettings):
     REKORDBOX_COLLECTION_TRACKS_XML_FILE_PATH: str = rf"C:\Users\{USER}\Professional DJ team Dropbox\Cyril Gendarme\rekordbox\xml\rekordbox.xml"
     # Local Dropbox folder holding Rekordbox's synced "/contents_<id>/..." audio files.
     REKORDBOX_DROPBOX_DIR: str = rf"C:\Users\{USER}\Professional DJ team Dropbox\Cyril Gendarme\rekordbox"
+    REKORDBOX_CLOUD_ROOT: str = ""
 
     # Value retrieve from .env file
     DISCOGS_TOKEN: str = ""
