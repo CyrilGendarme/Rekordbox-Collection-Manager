@@ -7,7 +7,7 @@ from unittest.mock import patch
 import numpy as np
 
 from src.data.models import Track
-from src.gui.tabs.to_33rpm_tab import To33RpmFeature
+from src.gui.tabs.to_33rpm_tab import To33RpmFeature, TransformedTrack
 from src.gui.tabs.tracks_info_completer_tab import TracksInfoCompleterFeature
 from src.user_config import settings
 
@@ -136,6 +136,61 @@ class CollectionPathTests(unittest.TestCase):
             transformed, errors = done.call_args.args
             self.assertEqual(len(transformed), 1)
             self.assertEqual(errors, [])
+
+    def test_import_persists_selected_category_for_each_track(self):
+        feature = To33RpmFeature.__new__(To33RpmFeature)
+        feature.root = None
+        feature._track_imported_output = lambda _path: None
+        selected = [
+            TransformedTrack(
+                source_track=Track(id="1", name="one", artist="artist"),
+                output_path="one.mp3",
+                title="one",
+                artist="artist",
+                album="",
+                year=None,
+                label="",
+                genre="33 rpm",
+                tags=[],
+                category="33 rpm newly made",
+            ),
+            TransformedTrack(
+                source_track=Track(id="2", name="two", artist="artist"),
+                output_path="two.mp3",
+                title="two",
+                artist="artist",
+                album="",
+                year=None,
+                label="",
+                genre="33 rpm",
+                tags=[],
+                category="33 rpm newly made",
+            ),
+        ]
+
+        class FakeDao:
+            metadata_calls = []
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, _exc_type, _exc_value, _traceback):
+                return False
+
+            def add_audio_file_as_track(self, path):
+                return SimpleNamespace(ID=path)
+
+            def set_track_metadata_in_rekordbox(self, **kwargs):
+                self.metadata_calls.append(kwargs)
+
+        dao = FakeDao()
+        with patch("src.gui.tabs.to_33rpm_tab.RekordboxDAO", return_value=dao):
+            feature._import_worker(selected)
+
+        self.assertEqual(
+            [call["genre"] for call in dao.metadata_calls],
+            ["33 rpm newly made", "33 rpm newly made"],
+        )
 
 
 if __name__ == "__main__":

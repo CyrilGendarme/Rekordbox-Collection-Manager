@@ -1244,18 +1244,9 @@ class To33RpmFeature(ConfigSubtabFeature):
                             album=item.album,
                             label=item.label,
                             year=item.year,
-                            genre=item.genre,
+                            genre=item.category or item.genre,
                             tags=item.tags,
                         )
-                        # Apply category if set (as genre if not already set)
-                        if item.category:
-                            try:
-                                dao.update_info_of_track(
-                                    added_track_id,
-                                    genre=item.category,
-                                )
-                            except Exception:
-                                pass  # Genre might already be set, that's ok
 
                         # Apply rating if set
                         if item.rating > 0:
