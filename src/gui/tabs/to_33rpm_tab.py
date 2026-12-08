@@ -28,6 +28,7 @@ from PyQt6.QtWidgets import (
     QLineEdit,
     QListWidget,
     QMessageBox,
+    QCheckBox,
     QPushButton,
     QSlider,
     QSpinBox,
@@ -197,13 +198,11 @@ class EditTrackMetadataDialog(QDialog):
         layout.addWidget(apply_label)
 
         apply_layout = QHBoxLayout()
-        self.apply_category_check = QPushButton("Apply Category")
-        self.apply_category_check.setCheckable(True)
+        self.apply_category_check = QCheckBox("Apply Category")
         self.apply_category_check.setChecked(True)
         apply_layout.addWidget(self.apply_category_check)
 
-        self.apply_rating_check = QPushButton("Apply Rating")
-        self.apply_rating_check.setCheckable(True)
+        self.apply_rating_check = QCheckBox("Apply Rating")
         self.apply_rating_check.setChecked(True)
         apply_layout.addWidget(self.apply_rating_check)
         apply_layout.addStretch()
