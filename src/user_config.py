@@ -3,7 +3,7 @@ from typing import Any
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-USER = "User"
+USER = Path.home().name
 
 
 class Settings(BaseSettings):

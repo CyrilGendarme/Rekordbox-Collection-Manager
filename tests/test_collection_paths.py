@@ -123,6 +123,10 @@ class CollectionPathTests(unittest.TestCase):
                 patch("src.gui.tabs.to_33rpm_tab.read_audio", return_value=(np.ones(10), SimpleNamespace(sample_rate=44100))) as read,
                 patch("src.gui.tabs.to_33rpm_tab.write_audio"),
                 patch("src.gui.tabs.to_33rpm_tab.write_audio_metadata"),
+                patch(
+                    "src.gui.tabs.to_33rpm_tab.call_in_ui",
+                    side_effect=lambda fn, *args, **kwargs: fn(*args, **kwargs),
+                ),
                 patch.object(feature, "_apply_enhancer_chain", side_effect=lambda samples, _: samples),
                 patch.object(feature, "_track_generated_output"),
                 patch.object(feature, "_on_transform_done") as done,
