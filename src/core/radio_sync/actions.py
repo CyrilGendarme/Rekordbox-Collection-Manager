@@ -369,8 +369,12 @@ def sync_to_vps(
     to_push: list[tuple[Path, str]] = []
     already_remote: dict[str, dict[str, list[str]]] = {}
     remote_local_paths: dict[str, Path] = {}
+    # Map filename stems to their local paths (for matching regardless of folder structure)
+    local_stems = {}
     for local_path, tags in matching:
         relative = local_path.relative_to(local_dir).as_posix()
+        stem = local_path.stem.lower()
+        local_stems[stem] = relative
         if relative in remote_files:
             result.skipped += 1
             remote_local_paths[relative] = local_path
@@ -379,8 +383,14 @@ def sync_to_vps(
         else:
             to_push.append((local_path, relative))
 
-    local_files = {local_path.relative_to(local_dir).as_posix() for local_path, _ in matching}
-    to_remove = sorted(remote_files - local_files)
+    # Determine files to remove by matching filename stems, not full paths.
+    # This handles cases where the local folder structure differs from VPS.
+    to_remove = []
+    for remote_file in remote_files:
+        remote_stem = PurePosixPath(remote_file).stem.lower()
+        if remote_stem not in local_stems:
+            to_remove.append(remote_file)
+    to_remove = sorted(to_remove)
     report(
         f"{result.skipped} already on VPS, {len(to_push)} to push, "
         f"{len(to_remove)} no longer in collection."
