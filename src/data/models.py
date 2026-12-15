@@ -22,7 +22,7 @@ class Track:
     label: Optional[str] = None
     year: Optional[int] = None
     comment: Optional[str] = None
-    length: Optional[int] = None  # Duration in seconds
+    length: Optional[float] = None  # Duration in minutes
     position_marks: Optional[list] = None  # List of POSITION_MARK dicts
     org_folder_path: Optional[str] = None  # Original folder path
     play_count: Optional[int] = None  # Number of times the track has been played
@@ -116,7 +116,7 @@ class Track:
             name=row.Title,
             artist=row.ArtistName,
             genre=row.GenreName,
-            bpm=bpm / 100.0,
+            bpm=bpm / 100.0 if bpm is not None else None,
             rating=row.Rating,
             file_path=cls._resolve_file_path(row),
             org_folder_path=getattr(row, "OrgFolderPath", None) or row.FolderPath,
@@ -124,7 +124,7 @@ class Track:
             label=getattr(row, "LabelName", None),
             year=release_year,
             comment=row.Commnt,
-            length=row.Length / 60.0,
+            length=row.Length / 60.0 if row.Length is not None else None,
             key=row.KeyName,
             tags=row.MyTagNames,
             play_count=row.DJPlayCount,

@@ -21,11 +21,17 @@ Before running the application, make sure you complete the following setup steps
 
 Create and configure the .env file with the required settings for your environment before launching the application.
 
+The Rekordbox XML defaults to `Desktop/rekordbox.xml` in your home folder.
+Set `REKORDBOX_COLLECTION_TRACKS_XML_FILE_PATH` in `.env` to use another file.
+
 For Dropbox-synced Rekordbox collections, internal `/contents_...` paths are
-resolved relative to the Rekordbox folder containing the `xml` directory.
-If the XML is stored elsewhere, set `REKORDBOX_CLOUD_ROOT` in `.env` to the
-local Dropbox Rekordbox folder containing the `contents_...` directories.
+first resolved against `REKORDBOX_DROPBOX_DIR`. Set `REKORDBOX_CLOUD_ROOT` in
+`.env` to provide an additional root containing the `contents_...` directories;
+otherwise, the additional root is inferred from the XML location.
 Files must be available locally before they can be processed.
+
+In **To 33RPM > Collection files**, drag the horizontal dividers to resize
+the Processing, Rekordbox Collection, and Transformed Tracks sections.
 
 ### Install FFmpeg
 
@@ -40,3 +46,9 @@ You can verify the installation by running:
 ffmpeg -version
 
 If FFmpeg is correctly installed, version information will be displayed.
+
+The Radio > Validation subtab requires `ffmpeg` and `ffprobe` on the VPS. It
+recursively scans the configured remote folder, creates black-background MP4
+files of at most two hours, and records successfully rendered tracks so later
+validation runs only process newly pushed tracks. Generated videos are also
+downloaded to the local user's `Downloads` directory.

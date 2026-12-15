@@ -342,6 +342,13 @@ class To33RpmFeature(ConfigSubtabFeature):
         page.setContentsMargins(SPACE_MD, SPACE_MD, SPACE_MD, SPACE_MD)
         page.setSpacing(SPACE_SM)
 
+        body = QSplitter(Qt.Orientation.Vertical)
+        body.setChildrenCollapsible(False)
+
+        processing_frame = QWidget()
+        processing_layout = QVBoxLayout(processing_frame)
+        processing_layout.setContentsMargins(0, 0, 0, 0)
+        processing_layout.setSpacing(SPACE_SM)
         controls = QGroupBox("Processing")
         controls_layout = QVBoxLayout(controls)
         controls_layout.setSpacing(SPACE_SM)
@@ -355,18 +362,15 @@ class To33RpmFeature(ConfigSubtabFeature):
         transform_row.addWidget(self.transform_btn)
         transform_row.addStretch(1)
         controls_layout.addLayout(transform_row)
-        page.addWidget(controls)
+        processing_layout.addWidget(controls)
 
-        page.addWidget(
+        processing_layout.addWidget(
             dim_label(
                 "Step 1: Select tracks from your Rekordbox collection. "
                 "Step 2: Transform them. Step 3: Preview transformed tracks. "
                 "Step 4: Import selected transformed tracks."
             )
         )
-
-        body = QSplitter(Qt.Orientation.Vertical)
-        body.setChildrenCollapsible(False)
 
         source_frame = QGroupBox("Rekordbox Collection (multiselect)")
         source_layout = QVBoxLayout(source_frame)
@@ -430,10 +434,13 @@ class To33RpmFeature(ConfigSubtabFeature):
         time_label.setAlignment(Qt.AlignmentFlag.AlignRight)
         transformed_layout.addWidget(time_label)
 
+        body.addWidget(processing_frame)
         body.addWidget(source_frame)
         body.addWidget(transformed_frame)
-        body.setStretchFactor(0, 3)
-        body.setStretchFactor(1, 2)
+        body.setStretchFactor(0, 0)
+        body.setStretchFactor(1, 3)
+        body.setStretchFactor(2, 2)
+        body.setSizes([140, 450, 300])
         page.addWidget(body, 1)
 
         page.addWidget(bind_label(self.status_var, dim_label("")))

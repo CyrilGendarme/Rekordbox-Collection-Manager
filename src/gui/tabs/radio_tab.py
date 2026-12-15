@@ -14,10 +14,12 @@ from PyQt6.QtWidgets import (
     QLineEdit,
     QMessageBox,
     QPushButton,
+    QTabWidget,
     QVBoxLayout,
     QWidget,
 )
 
+from src.core.radio_validation import ValidationResult, build_validation_videos
 from src.core.radio_sync import SyncResult, VpsTarget, sync_to_vps, target_from_settings
 from qt_ui_kit import LogView, accent_button, call_in_ui, dim_label
 from qt_ui_kit.tab_system import ConfigSubtabFeature, FeatureContext
@@ -56,6 +58,8 @@ class RadioFeature(ConfigSubtabFeature):
         self.sync_metadata_check: QCheckBox | None = None
         self.log: LogView | None = None
         self._buttons: list[QPushButton] = []
+        self.validation_after_push: QCheckBox | None = None
+        self.validation_log: LogView | None = None
 
     def build_main_tab(self, context: FeatureContext) -> Optional[QWidget]:
         self.root = context.root
@@ -112,6 +116,20 @@ class RadioFeature(ConfigSubtabFeature):
 
     def _create_widgets(self, parent: QWidget) -> None:
         page = QVBoxLayout(parent)
+        page.setContentsMargins(SPACE_XS, SPACE_XS, SPACE_XS, SPACE_XS)
+        subtabs = QTabWidget()
+        page.addWidget(subtabs)
+
+        source_tab = QWidget()
+        subtabs.addTab(source_tab, "Tracks")
+        self._create_source_widgets(source_tab)
+
+        validation_tab = QWidget()
+        subtabs.addTab(validation_tab, "Validation")
+        self._create_validation_widgets(validation_tab)
+
+    def _create_source_widgets(self, parent: QWidget) -> None:
+        page = QVBoxLayout(parent)
         page.setContentsMargins(SPACE_MD, SPACE_MD, SPACE_MD, SPACE_SM)
         page.setSpacing(SPACE_SM)
 
@@ -146,6 +164,9 @@ class RadioFeature(ConfigSubtabFeature):
         self.sync_metadata_check = QCheckBox("Update metadata && covers of files already on VPS")
         self.sync_metadata_check.setChecked(True)
         actions.addWidget(self.sync_metadata_check)
+        self.validation_after_push = QCheckBox("Build validation videos after push")
+        self.validation_after_push.setChecked(True)
+        actions.addWidget(self.validation_after_push)
         actions.addStretch(1)
         page.addLayout(actions)
         self._buttons = [push_btn, dry_btn]
@@ -157,6 +178,85 @@ class RadioFeature(ConfigSubtabFeature):
         page.addWidget(log_frame, 1)
 
         page.addWidget(bind_label(self.status_var, dim_label("")))
+
+    def _create_validation_widgets(self, parent: QWidget) -> None:
+        page = QVBoxLayout(parent)
+        page.setContentsMargins(SPACE_MD, SPACE_MD, SPACE_MD, SPACE_SM)
+        page.addWidget(
+            QLabel(
+                "Concatenate tracks on the VPS into black-background MP4 files. "
+                "Each file is limited to 2 hours and tracks are recorded as tried "
+                "after a successful render."
+            )
+        )
+        build_button = accent_button(
+            "Build pending validation videos",
+            on_click=self._start_validation,
+        )
+        page.addWidget(build_button)
+        log_frame = QGroupBox("Validation log")
+        log_layout = QVBoxLayout(log_frame)
+        self.validation_log = LogView(height=20)
+        log_layout.addWidget(self.validation_log)
+        page.addWidget(log_frame, 1)
+
+    def _append_validation_log(self, message: str) -> None:
+        if self.validation_log is None:
+            return
+        self.validation_log.append(message)
+        self.status_var.set(message)
+
+    def _start_validation(self) -> None:
+        if not settings.RADIO_VPS_HOST or not settings.RADIO_VPS_USERNAME:
+            QMessageBox.warning(
+                self.root,
+                "Radio validation",
+                "VPS host and username are not configured (Configuration > Radio, then Apply).",
+            )
+            return
+        password, accepted = QInputDialog.getText(
+            self.root,
+            "VPS password",
+            f"Password for {settings.RADIO_VPS_USERNAME}@{settings.RADIO_VPS_HOST}:",
+            QLineEdit.EchoMode.Password,
+        )
+        if not accepted:
+            return
+        if not password:
+            QMessageBox.warning(self.root, "Radio validation", "VPS password is required.")
+            return
+        self._set_running(True)
+        target = target_from_settings(password)
+        threading.Thread(
+            target=self._validation_worker,
+            args=(target,),
+            daemon=True,
+        ).start()
+
+    def _validation_worker(self, target: VpsTarget) -> None:
+        try:
+            result = build_validation_videos(target, progress=self._report_validation)
+            call_in_ui(self._on_validation_done, result)
+        except Exception as exc:
+            call_in_ui(self._on_validation_failed, str(exc))
+
+    def _report_validation(self, message: str) -> None:
+        call_in_ui(self._append_validation_log, message)
+
+    def _on_validation_done(self, result: ValidationResult) -> None:
+        self._set_running(False)
+        self._append_validation_log(
+            f"Validation complete: {len(result.rendered)} video(s), "
+            f"{len(result.downloaded)} downloaded, "
+            f"{len(result.failed)} failure(s)."
+        )
+        for path, error in result.failed:
+            self._append_validation_log(f"FAILED: {path}: {error}")
+
+    def _on_validation_failed(self, error: str) -> None:
+        self._set_running(False)
+        self._append_validation_log(f"ERROR: {error}")
+        QMessageBox.critical(self.root, "Radio validation", error)
 
     def _choose_local_dir(self) -> None:
         selected = ask_directory(self.root, initial_dir=self.vars["RADIO_LOCAL_DIR"].get())
@@ -206,6 +306,10 @@ class RadioFeature(ConfigSubtabFeature):
                 persist_setting(key, value)
 
         self._set_running(True)
+        validate_after_push = (
+            self.validation_after_push is not None
+            and self.validation_after_push.isChecked()
+        )
         threading.Thread(
             target=self._sync_worker,
             args=(
@@ -214,12 +318,19 @@ class RadioFeature(ConfigSubtabFeature):
                 values["RADIO_GENRE_REGEX"] or "33",
                 dry_run,
                 self.sync_metadata_check.isChecked(),
+                validate_after_push,
             ),
             daemon=True,
         ).start()
 
     def _sync_worker(
-        self, local_dir: Path, target: VpsTarget, pattern: str, dry_run: bool, sync_metadata: bool
+        self,
+        local_dir: Path,
+        target: VpsTarget,
+        pattern: str,
+        dry_run: bool,
+        sync_metadata: bool,
+        validate_after_push: bool,
     ) -> None:
         try:
             result = sync_to_vps(
@@ -230,6 +341,19 @@ class RadioFeature(ConfigSubtabFeature):
                 progress=self._report,
                 sync_metadata=sync_metadata,
             )
+            if not dry_run and validate_after_push:
+                self._report("Starting validation video generation ...")
+                validation_result = build_validation_videos(
+                    target,
+                    progress=self._report,
+                )
+                self._report(
+                    f"Validation: {len(validation_result.rendered)} video(s), "
+                    f"{len(validation_result.downloaded)} downloaded, "
+                    f"{len(validation_result.failed)} failure(s)."
+                )
+                for path, error in validation_result.failed:
+                    self._report(f"Validation FAILED: {path}: {error}")
             call_in_ui(self._on_sync_done, result, dry_run)
         except Exception as exc:
             call_in_ui(self._on_sync_failed, str(exc))

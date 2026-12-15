@@ -364,7 +364,12 @@ def sync_to_vps(
     result.matched = len(matching)
 
     report(f"{len(matching)} matching file(s). Listing files on {target.host} ...")
-    remote_files = list_remote_files(target)
+    remote_files = {
+        remote_path
+        for remote_path in list_remote_files(target)
+        if PurePosixPath(remote_path).suffix.lower()
+        in {extension.lower() for extension in settings.AUDIO_FILES_EXTENSIOINS}
+    }
 
     to_push: list[tuple[Path, str]] = []
     already_remote: dict[str, dict[str, list[str]]] = {}
