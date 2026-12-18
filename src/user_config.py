@@ -6,6 +6,31 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 USER = Path.home().name
 
 
+def _find_rekordbox_xml() -> str:
+    """Attempt to find the Rekordbox XML export file.
+    
+    Checks common locations in order:
+    1. User's Dropbox rekordbox folder (if exists)
+    2. Desktop
+    3. Documents
+    Falls back to AppData if nothing found.
+    """
+    common_locations = [
+        Path.home() / "Dropbox" / "rekordbox" / "xml" / "rekordbox.xml",
+        Path.home() / "Desktop" / "rekordbox.xml",
+        Path.home() / "Documents" / "rekordbox.xml",
+        Path.home() / "Music" / "rekordbox.xml",
+        Path.home() / "AppData" / "Roaming" / "Pioneer" / "rekordbox" / "rekordbox.xml",
+    ]
+    
+    for location in common_locations:
+        if location.exists():
+            return str(location)
+    
+    # Default fallback if none found (user will need to configure)
+    return rf"C:\Users\{USER}\Dropbox\rekordbox\xml\rekordbox.xml"
+
+
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
         env_file=".env",
@@ -26,10 +51,10 @@ class Settings(BaseSettings):
     OPEN_SEARCH_TRACK_DIALOG: str = "*"
     PLAY_PAUSE_TRACK: str = "M"
     LAYOUT_2_DECKS_HORIZONTAL: str = ")"
-    REKORDBOX_EXE_PATH: str = r"C:\Program Files\rekordbox\rekordbox 7.2.19\rekordbox.exe"
-    REKORDBOX_COLLECTION_TRACKS_XML_FILE_PATH: str = rf"C:\Users\{USER}\Professional DJ team Dropbox\Cyril Gendarme\rekordbox\xml\rekordbox.xml"
+    REKORDBOX_EXE_PATH: str = r"C:\Program Files\rekordbox\rekordbox.exe"
+    REKORDBOX_COLLECTION_TRACKS_XML_FILE_PATH: str = _find_rekordbox_xml()
     # Local Dropbox folder holding Rekordbox's synced "/contents_<id>/..." audio files.
-    REKORDBOX_DROPBOX_DIR: str = rf"C:\Users\{USER}\Professional DJ team Dropbox\Cyril Gendarme\rekordbox"
+    REKORDBOX_DROPBOX_DIR: str = rf"C:\Users\{USER}\Dropbox\rekordbox"
     REKORDBOX_CLOUD_ROOT: str = ""
 
     # Value retrieve from .env file
